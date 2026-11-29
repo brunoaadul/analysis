@@ -23,7 +23,7 @@ const UserManagement = () => {
 
   const fetchUsers = async () => {
     try {
-      const response = await fetch("/api/users");
+      const response = await fetch("/api/users", { credentials: 'include' });
       if (!response.ok) throw new Error("Failed to fetch users");
       const data = await response.json();
       setUsers(data);
@@ -46,6 +46,7 @@ const UserManagement = () => {
     try {
       const response = await fetch("/api/auth/register", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: formData.email,
@@ -70,6 +71,7 @@ const UserManagement = () => {
     try {
       const response = await fetch(`/api/users/${userId}/role`, {
         method: "PUT",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: newRole })
       });
@@ -85,7 +87,8 @@ const UserManagement = () => {
   const handleDeleteUser = async (userId: string) => {
     try {
       const response = await fetch(`/api/users/${userId}`, {
-        method: "DELETE"
+        method: "DELETE",
+        credentials: "include"
       });
       if (!response.ok) throw new Error("Failed to delete user");
       setUsers(prev => prev.filter(user => user.id !== userId));

@@ -4,56 +4,82 @@ const mysql = require('mysql2/promise');
 const dotenv = require('dotenv');
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
+const { randomBytes } = require('crypto');
 const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const ExcelJS = require('exceljs');
 
 // Load environment variables
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+const isProduction = process.env.NODE_ENV === 'production';
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (isProduction && (!JWT_SECRET || JWT_SECRET.length < 32)) {
+  throw new Error('A strong JWT_SECRET is required in production');
+}
+
+const sessionSecret = JWT_SECRET || 'development-only-secret-change-me';
 
 // Middleware
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:8081',
-  'http://localhost:8080',
-  'http://13.49.114.18',
-  'http://staging.cerealsplace.com',
-  'https://staging.cerealsplace.com'
+  'http://localhost:8080'
 ];
 
-app.use(cors({
+if (process.env.ALLOWED_ORIGINS) {
+  allowedOrigins.push(...process.env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean));
+}
+
+app.disable('x-powered-by');
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'same-origin' }
+}));
+app.use(cookieParser());
+app.set('trust proxy', isProduction ? 1 : false);
+
+const corsMiddleware = cors({
   origin: function(origin, callback) {
-    console.log('CORS origin:', origin);
-    // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
-    if (allowedOrigins.indexOf(origin) !== -1) {
+    if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
     }
   },
-  credentials: true // Allow credentials
-}));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Configure multer for file uploads
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    const uploadsDir = './uploads';
-    if (!fs.existsSync(uploadsDir)) {
-      fs.mkdirSync(uploadsDir);
-    }
-    cb(null, uploadsDir);
-  },
-  filename: function (req, file, cb) {
-    cb(null, Date.now() + '-' + file.originalname);
-  }
+  credentials: true
 });
 
-const upload = multer({ storage: storage });
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && origin === `${req.protocol}://${req.get('host')}`) {
+    return next();
+  }
+  corsMiddleware(req, res, next);
+});
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (
+      file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' &&
+      /\.xlsx$/i.test(file.originalname)
+    ) {
+      cb(null, true);
+    } else {
+      cb(new multer.MulterError('LIMIT_UNEXPECTED_FILE', 'file'));
+    }
+  }
+});
 
 // Database connection
 let pool;
@@ -64,8 +90,9 @@ try {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'excel_flow_analyzer',
     waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0
+    connectionLimit: process.env.VERCEL ? 3 : 10,
+    queueLimit: 0,
+    ssl: process.env.DB_SSL === 'true' ? {} : undefined
   };
   
   console.log('Attempting to connect to MySQL with config:', {
@@ -82,16 +109,83 @@ try {
 
 // Request logging middleware
 app.use((req, res, next) => {
-  console.log(`Incoming ${req.method} request for: ${req.url}`);
+  console.log(`${req.method} ${req.path}`);
   next();
 });
+
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts. Try again later.' }
+});
+
+app.use('/api', generalLimiter);
+
+const cookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: 'lax',
+  maxAge: 60 * 60 * 1000,
+  path: '/'
+};
+
+const publicUser = user => ({
+  id: user.id,
+  email: user.email,
+  name: user.name,
+  role: user.role,
+  avatarUrl: user.avatar_url || null
+});
+
+const requireAuth = async (req, res, next) => {
+  const token = req.cookies?.session;
+  if (!token) return res.status(401).json({ error: 'Not authenticated' });
+
+  try {
+    const payload = jwt.verify(token, sessionSecret, {
+      algorithms: ['HS256'],
+      issuer: 'excel-flow-analyzer'
+    });
+    const [users] = await pool.query(
+      'SELECT id, email, name, role, avatar_url FROM users WHERE id = ?',
+      [payload.sub]
+    );
+    if (users.length !== 1) return res.status(401).json({ error: 'Not authenticated' });
+    req.user = users[0];
+    next();
+  } catch (error) {
+    res.clearCookie('session', { path: '/' });
+    return res.status(401).json({ error: 'Not authenticated' });
+  }
+};
+
+const requireRole = (...allowedRoles) => (req, res, next) => {
+  if (!req.user || !allowedRoles.includes(req.user.role)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
+};
 
 // Create auth router
 const authRouter = express.Router();
 
 // Auth routes
-authRouter.post('/login', async (req, res) => {
+authRouter.post('/login', loginLimiter, async (req, res) => {
     const { email, password } = req.body;
+
+    if (typeof email !== 'string' || typeof password !== 'string' ||
+        email.length > 254 || password.length > 128) {
+      return res.status(400).json({ error: 'Invalid request' });
+    }
 
     try {
         const [users] = await pool.query('SELECT id, email, name, role, password_hash FROM users WHERE email = ?', [email]);
@@ -106,10 +200,14 @@ authRouter.post('/login', async (req, res) => {
             return res.status(401).json({ error: 'Invalid email or password' });
         }
 
-        // Remove password_hash before sending response
+        const token = jwt.sign(
+          { role: user.role },
+          sessionSecret,
+          { algorithm: 'HS256', issuer: 'excel-flow-analyzer', subject: String(user.id), expiresIn: '1h' }
+        );
+        res.cookie('session', token, cookieOptions);
         delete user.password_hash;
-
-        res.json(user);
+        res.json(publicUser(user));
     } catch (error) {
         console.error('Error logging in user:', error);
         res.status(500).json({ error: 'Failed to login' });
@@ -117,15 +215,16 @@ authRouter.post('/login', async (req, res) => {
 });
 
 authRouter.post('/register', async (req, res) => {
-    console.log('Registration endpoint hit! Request body:', req.body);
-    console.log('Full request details:', {
-        method: req.method,
-        url: req.url,
-        path: req.path,
-        originalUrl: req.originalUrl,
-        baseUrl: req.baseUrl
-    });
     const { email, password, name } = req.body;
+
+    if (typeof email !== 'string' || typeof password !== 'string' || typeof name !== 'string' ||
+        email.length > 254 || password.length < 12 || password.length > 128 ||
+        name.trim().length < 2 || name.length > 100) {
+      return res.status(400).json({ error: 'Email, name, and a 12-character minimum password are required' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Invalid email address' });
+    }
 
     try {
         // Check if the user already exists
@@ -145,50 +244,27 @@ authRouter.post('/register', async (req, res) => {
 
         // Respond with the created user data (excluding password)
         const newUser = { id: result.insertId, email, name, role: 'user' };
+        const token = jwt.sign(
+            { role: newUser.role },
+            sessionSecret,
+            { algorithm: 'HS256', issuer: 'excel-flow-analyzer', subject: String(newUser.id), expiresIn: '1h' }
+        );
+        res.cookie('session', token, cookieOptions);
         res.status(201).json(newUser);
     } catch (error) {
         console.error('Error registering user:', error);
-        res.status(500).json({ 
-            error: 'Failed to register user', 
-            details: error.message,
-            sqlMessage: error.sqlMessage || 'No SQL message',
-            sqlState: error.sqlState || 'No SQL state'
-        });
+        res.status(500).json({ error: 'Failed to register user' });
     }
 });
 
 // Add verify-session endpoint
-authRouter.get('/verify-session', async (req, res) => {
-    try {
-        // Get user ID from authorization header
-        const authHeader = req.headers.authorization;
-        
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            return res.status(401).json({ error: 'Not authenticated' });
-        }
-        
-        const userId = authHeader.split(' ')[1];
-        
-        if (!userId) {
-            return res.status(401).json({ error: 'Not authenticated' });
-        }
-        
-        // Fetch user from database
-        const [users] = await pool.query('SELECT id, email, name, role FROM users WHERE id = ?', [userId]);
-        
-        if (users.length === 0) {
-            return res.status(401).json({ error: 'User not found' });
-        }
-        
-        res.json(users[0]);
-    } catch (error) {
-        console.error('Error verifying session:', error);
-        res.status(500).json({ error: 'Failed to verify session' });
-    }
+authRouter.get('/verify-session', requireAuth, (req, res) => {
+    res.json(publicUser(req.user));
 });
 
 // Add logout endpoint - client-side only since we're not using server-side sessions
 authRouter.post('/logout', (req, res) => {
+    res.clearCookie('session', { path: '/' });
     res.json({ success: true });
 });
 
@@ -205,19 +281,11 @@ app.use('/api/auth', (req, res, next) => {
 }, authRouter);
 
 // Add a test endpoint
-app.get('/api/test', (req, res) => {
-  res.json({
-    message: 'Server is running correctly',
-    time: new Date().toISOString(),
-    env: {
-      nodeEnv: process.env.NODE_ENV || 'development',
-      port: process.env.PORT || '3001',
-      dbHost: process.env.DB_HOST || 'localhost',
-      dbUser: process.env.DB_USER || 'root',
-      dbName: process.env.DB_NAME || 'excel_flow_analyzer'
-    }
+if (!isProduction) {
+  app.get('/api/test', requireAuth, (req, res) => {
+    res.json({ message: 'Server is running correctly', time: new Date().toISOString() });
   });
-});
+}
 
 // Detailed path logging middleware
 app.use((req, res, next) => {
@@ -237,7 +305,326 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/api/sales', async (req, res) => {
+const toProductResponse = product => ({
+  id: String(product.id),
+  name: product.name,
+  sellingPrice: Number(product.selling_price),
+  buyingPrice: Number(product.buying_price),
+  unit: product.unit,
+  stockQuantity: Number(product.stock_quantity)
+});
+
+const hasTwoDecimalPlaces = value => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8;
+const MAX_INVENTORY_QUANTITY = 999999999.999;
+const INVENTORY_UNITS = new Set(['pcs', 'kg', 'g', 'L', 'mL']);
+const hasThreeDecimalPlaces = value => Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-7;
+const isValidInventoryQuantity = (quantity, unit, allowZero = false) => (
+  typeof quantity === 'number' &&
+  Number.isFinite(quantity) &&
+  (allowZero ? quantity >= 0 : quantity > 0) &&
+  quantity <= MAX_INVENTORY_QUANTITY &&
+  hasThreeDecimalPlaces(quantity) &&
+  (unit !== 'pcs' || Number.isSafeInteger(quantity))
+);
+
+app.get('/api/products', requireAuth, async (req, res) => {
+  try {
+    const [products] = await pool.query(
+      'SELECT id, name, selling_price, buying_price, unit, stock_quantity FROM products WHERE is_active = 1 ORDER BY name'
+    );
+    res.json(products.map(toProductResponse));
+  } catch (error) {
+    console.error('Error fetching products:', error);
+    res.status(500).json({ error: 'Failed to fetch products' });
+  }
+});
+
+app.post('/api/products', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  const { name, sellingPrice, buyingPrice, unit, stockQuantity } = req.body;
+  if (
+    typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 255 ||
+    !Number.isFinite(sellingPrice) || sellingPrice <= 0 || sellingPrice > 99999999.99 ||
+    !hasTwoDecimalPlaces(sellingPrice) ||
+    !Number.isFinite(buyingPrice) || buyingPrice < 0 || buyingPrice > 99999999.99 ||
+    !hasTwoDecimalPlaces(buyingPrice) ||
+    !INVENTORY_UNITS.has(unit) ||
+    !isValidInventoryQuantity(stockQuantity, unit, true)
+  ) {
+    return res.status(400).json({ error: 'Invalid product details' });
+  }
+
+  let connection;
+  try {
+    const cleanName = name.trim();
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [result] = await connection.query(
+      'INSERT INTO products (name, selling_price, buying_price, unit, stock_quantity) VALUES (?, ?, ?, ?, ?)',
+      [cleanName, sellingPrice, buyingPrice, unit, stockQuantity]
+    );
+    await connection.query(
+      `INSERT INTO inventory_movements
+       (product_id, movement_type, quantity, stock_before, stock_after, reference_number, actor_user_id)
+       VALUES (?, 'opening', ?, 0, ?, 'OPENING-BALANCE', ?)`,
+      [result.insertId, stockQuantity, stockQuantity, req.user.id]
+    );
+    await connection.commit();
+    res.status(201).json({
+      id: String(result.insertId),
+      name: cleanName,
+      sellingPrice,
+      buyingPrice,
+      unit,
+      stockQuantity
+    });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Error rolling back product creation:', rollbackError);
+      }
+    }
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'A product with that name already exists' });
+    }
+    console.error('Error creating product:', error);
+    res.status(500).json({ error: 'Failed to create product' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.get('/api/inventory/movements', requireAuth, async (req, res) => {
+  try {
+    const [movements] = await pool.query(
+      `SELECT m.id, m.product_id, p.name AS product_name, p.unit, m.movement_type,
+              m.quantity, m.stock_before, m.stock_after, m.reference_number,
+              m.created_at, u.name AS actor_name
+       FROM inventory_movements m
+       JOIN products p ON p.id = m.product_id
+       LEFT JOIN users u ON u.id = m.actor_user_id
+       ORDER BY m.id DESC
+       LIMIT 300`
+    );
+    res.json(movements.map(movement => ({
+      id: String(movement.id),
+      productId: String(movement.product_id),
+      productName: movement.product_name,
+      unit: movement.unit,
+      movementType: movement.movement_type,
+      quantity: Number(movement.quantity),
+      stockBefore: Number(movement.stock_before),
+      stockAfter: Number(movement.stock_after),
+      referenceNumber: movement.reference_number,
+      actorName: movement.actor_name,
+      createdAt: movement.created_at
+    })));
+  } catch (error) {
+    console.error('Error fetching inventory movements:', error);
+    res.status(500).json({ error: 'Failed to fetch inventory movements' });
+  }
+});
+
+app.post('/api/products/:id/stock', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  const productId = Number(req.params.id);
+  const { quantity } = req.body;
+  if (
+    !Number.isSafeInteger(productId) || productId <= 0 ||
+    !isValidInventoryQuantity(quantity, 'kg')
+  ) {
+    return res.status(400).json({ error: 'Invalid stock adjustment' });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [products] = await connection.query(
+      'SELECT id, name, selling_price, buying_price, unit, stock_quantity FROM products WHERE id = ? AND is_active = 1 FOR UPDATE',
+      [productId]
+    );
+    if (products.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Product not found' });
+    }
+
+    const product = products[0];
+    if (!isValidInventoryQuantity(quantity, product.unit)) {
+      await connection.rollback();
+      return res.status(400).json({ error: `Enter a valid quantity for ${product.unit}` });
+    }
+    const stockBefore = Number(product.stock_quantity);
+    const stockAfter = Math.round((stockBefore + quantity) * 1000) / 1000;
+    if (stockAfter > MAX_INVENTORY_QUANTITY) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Stock quantity exceeds the supported limit' });
+    }
+
+    await connection.query(
+      'UPDATE products SET stock_quantity = ? WHERE id = ?',
+      [stockAfter, productId]
+    );
+    const referenceNumber = `RESTOCK-${Date.now()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+    await connection.query(
+      `INSERT INTO inventory_movements
+       (product_id, movement_type, quantity, stock_before, stock_after, reference_number, actor_user_id)
+       VALUES (?, 'restock', ?, ?, ?, ?, ?)`,
+      [productId, quantity, stockBefore, stockAfter, referenceNumber, req.user.id]
+    );
+    const [updatedProducts] = await connection.query(
+      'SELECT id, name, selling_price, buying_price, unit, stock_quantity FROM products WHERE id = ?',
+      [productId]
+    );
+    await connection.commit();
+    res.json(toProductResponse(updatedProducts[0]));
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Error rolling back stock adjustment:', rollbackError);
+      }
+    }
+    console.error('Error updating product stock:', error);
+    res.status(500).json({ error: 'Failed to update product stock' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.post('/api/sales/checkout', requireAuth, async (req, res) => {
+  const { date, paymentMode, items } = req.body;
+  const parsedDate = typeof date === 'string' ? new Date(`${date}T00:00:00.000Z`) : null;
+  if (
+    typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    date.slice(0, 4) < '1000' || !parsedDate ||
+    !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date ||
+    !['Cash', 'M-Pesa', 'Card'].includes(paymentMode) ||
+    !Array.isArray(items) || items.length === 0 || items.length > 100 ||
+    items.some(item =>
+      !item || !Number.isSafeInteger(item.productId) || item.productId <= 0 ||
+      !isValidInventoryQuantity(item.quantity, 'kg')
+    ) ||
+    new Set(items.map(item => item.productId)).size !== items.length
+  ) {
+    return res.status(400).json({ error: 'Invalid checkout request' });
+  }
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    const productIds = items.map(item => item.productId).sort((a, b) => a - b);
+    const placeholders = productIds.map(() => '?').join(', ');
+    const [products] = await connection.query(
+      `SELECT id, name, selling_price, buying_price, unit, stock_quantity
+       FROM products WHERE is_active = 1 AND id IN (${placeholders}) ORDER BY id FOR UPDATE`,
+      productIds
+    );
+    if (products.length !== items.length) {
+      const error = new Error('One or more products are no longer available');
+      error.statusCode = 409;
+      throw error;
+    }
+
+    const productsById = new Map(products.map(product => [Number(product.id), product]));
+    for (const item of items) {
+      const product = productsById.get(item.productId);
+      if (!isValidInventoryQuantity(item.quantity, product.unit)) {
+        const error = new Error(`Enter a valid quantity for ${product.name} (${product.unit})`);
+        error.statusCode = 400;
+        throw error;
+      }
+      if (Number(product.stock_quantity) < item.quantity) {
+        const error = new Error(`Not enough stock for ${product.name}`);
+        error.statusCode = 409;
+        throw error;
+      }
+    }
+
+    const orderNumber = `POS-${Date.now()}-${randomBytes(6).toString('hex').toUpperCase()}`;
+    const salesItems = [];
+    for (const item of items) {
+      const product = productsById.get(item.productId);
+      const sellingPrice = Number(product.selling_price);
+      const buyingPrice = Number(product.buying_price);
+      const stockBefore = Number(product.stock_quantity);
+      const stockAfter = Math.round((stockBefore - item.quantity) * 1000) / 1000;
+      const revenue = Math.round(sellingPrice * item.quantity * 100) / 100;
+      const profit = Math.round((sellingPrice - buyingPrice) * item.quantity * 100) / 100;
+      if (revenue > 99999999.99 || Math.abs(profit) > 99999999.99) {
+        const error = new Error(`The checkout amount for ${product.name} exceeds the supported limit`);
+        error.statusCode = 400;
+        throw error;
+      }
+
+      const [result] = await connection.query(
+        `INSERT INTO sales_items
+         (date, order_number, product_id, item_name, selling_price, unit, quantity, buying_price, payment_mode, profit, revenue)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          date, orderNumber, product.id, product.name, sellingPrice, product.unit,
+          item.quantity, buyingPrice, paymentMode, profit, revenue
+        ]
+      );
+      await connection.query(
+        'UPDATE products SET stock_quantity = ? WHERE id = ?',
+        [stockAfter, product.id]
+      );
+      await connection.query(
+        `INSERT INTO inventory_movements
+         (product_id, movement_type, quantity, stock_before, stock_after, reference_number, actor_user_id)
+         VALUES (?, 'sale', ?, ?, ?, ?, ?)`,
+        [product.id, -item.quantity, stockBefore, stockAfter, orderNumber, req.user.id]
+      );
+      salesItems.push({
+        id: String(result.insertId),
+        date,
+        order_number: orderNumber,
+        product_id: String(product.id),
+        item_name: product.name,
+        selling_price: sellingPrice,
+        unit: product.unit,
+        quantity: item.quantity,
+        buying_price: buyingPrice,
+        payment_mode: paymentMode,
+        profit,
+        revenue
+      });
+    }
+
+    const [updatedProducts] = await connection.query(
+      `SELECT id, name, selling_price, buying_price, unit, stock_quantity
+       FROM products WHERE id IN (${placeholders})`,
+      productIds
+    );
+    await connection.commit();
+    res.status(201).json({
+      orderNumber,
+      items: salesItems,
+      products: updatedProducts.map(toProductResponse)
+    });
+  } catch (error) {
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Error rolling back sale:', rollbackError);
+      }
+    }
+    if (error.statusCode === 400 || error.statusCode === 409) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
+    console.error('Error completing sale:', error);
+    res.status(500).json({ error: 'Failed to complete sale' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.get('/api/sales', requireAuth, async (req, res) => {
   try {
     console.log('Fetching all sales items');
     const [rows] = await pool.query('SELECT * FROM sales_items');
@@ -250,7 +637,7 @@ app.get('/api/sales', async (req, res) => {
 });
 
 // POST /api/sales - Add a new sales item
-app.post('/api/sales', async (req, res) => {
+app.post('/api/sales', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
   try {
     const { 
       date, 
@@ -263,8 +650,17 @@ app.post('/api/sales', async (req, res) => {
       profit, 
       revenue 
     } = req.body;
-    
-    console.log('Adding new sales item:', req.body);
+
+    if (
+      typeof date !== 'string' || typeof order_number !== 'string' ||
+      typeof item_name !== 'string' || typeof payment_mode !== 'string' ||
+      !Number.isFinite(Number(selling_price)) || !Number.isFinite(Number(quantity)) ||
+      !Number.isFinite(Number(buying_price)) ||
+      date.length > 10 || order_number.length > 50 || item_name.length > 255 ||
+      payment_mode.length > 50 || Number(quantity) < 0
+    ) {
+      return res.status(400).json({ error: 'Invalid sales item' });
+    }
     
     const [result] = await pool.query(
       `INSERT INTO sales_items 
@@ -322,7 +718,7 @@ app.get('/sales/*', (req, res, next) => {
 });
 
 // DELETE /api/sales/:id - Delete a sales item
-app.delete('/api/sales/:id', async (req, res) => {
+app.delete('/api/sales/:id', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const { id } = req.params;
     console.log('Deleting sales item with ID:', id);
@@ -342,43 +738,47 @@ app.delete('/api/sales/:id', async (req, res) => {
   }
 });
 
-const XLSX = require('xlsx');
-
 // POST /api/sales/upload - Upload Excel file
-app.post('/api/sales/upload', upload.single('file'), async (req, res) => {
+app.post('/api/sales/upload', requireAuth, requireRole('admin', 'manager'), upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
-    
-    console.log('File uploaded:', req.file.path);
 
-    // Read the uploaded Excel file
-    const workbook = XLSX.readFile(req.file.path);
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(worksheet, { defval: null });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(req.file.buffer);
+    const worksheet = workbook.worksheets[0];
+    if (!worksheet) return res.status(400).json({ error: 'Excel file is empty or invalid' });
 
-    console.log(`Parsed Excel data rows: ${jsonData.length}`);
-    if (jsonData.length > 0) {
-      console.log('Sample row:', jsonData[0]);
+    const headerRow = worksheet.getRow(1);
+    const headers = {};
+    headerRow.eachCell((cell, columnNumber) => {
+      headers[String(cell.value).trim().toLowerCase()] = columnNumber;
+    });
+
+    const requiredColumns = ['date', 'no', 'item', 'price', 'quantity', 'buying price', 'payment mode'];
+    for (const column of requiredColumns) {
+      if (!headers[column]) return res.status(400).json({ error: `Missing required column: ${column}` });
+    }
+
+    const jsonData = [];
+    for (let rowNumber = 2; rowNumber <= worksheet.rowCount && jsonData.length < 1000; rowNumber++) {
+      const row = worksheet.getRow(rowNumber);
+      if (row.hasValues) {
+        jsonData.push({
+          date: row.getCell(headers.date).value,
+          no: row.getCell(headers.no).value,
+          item: row.getCell(headers.item).value,
+          price: row.getCell(headers.price).value,
+          quantity: row.getCell(headers.quantity).value,
+          'buying price': row.getCell(headers['buying price']).value,
+          'payment mode': row.getCell(headers['payment mode']).value
+        });
+      }
     }
 
     if (!jsonData || jsonData.length === 0) {
       return res.status(400).json({ error: 'Excel file is empty or invalid' });
-    }
-
-    // Validate required columns in Excel
-    const requiredColumns = ['date', 'no', 'item', 'price', 'quantity', 'buying price', 'payment mode'];
-    const excelColumns = Object.keys(jsonData[0]).map(col => col.toLowerCase());
-
-    console.log('Detected Excel columns:', excelColumns);
-
-    for (const col of requiredColumns) {
-      if (!excelColumns.includes(col)) {
-        console.log(`Missing required column: ${col}`);
-        return res.status(400).json({ error: `Missing required column: ${col}` });
-      }
     }
 
     // Validate that no rows have null or undefined 'no' (order_number)
@@ -489,12 +889,12 @@ app.post('/api/sales/upload', upload.single('file'), async (req, res) => {
     }
   } catch (error) {
     console.error('Error uploading file:', error);
-    res.status(500).json({ error: 'Failed to process uploaded file', message: error.message, stack: error.stack });
+    res.status(500).json({ error: 'Failed to process uploaded file' });
   }
 });
 
 // GET /api/sales/summary - Get sales summary
-app.get('/api/sales/summary', async (req, res) => {
+app.get('/api/sales/summary', requireAuth, async (req, res) => {
   try {
     console.log('Fetching sales summary');
     
@@ -543,7 +943,7 @@ app.get('/api/sales/summary', async (req, res) => {
 });
 
 // GET /api/users - Get all users
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireAuth, requireRole('admin'), async (req, res) => {
   try {
     const [users] = await pool.query('SELECT id, email, name, role FROM users');
     res.json(users);
@@ -554,12 +954,12 @@ app.get('/api/users', async (req, res) => {
 });
 
 // PUT /api/users/:id/role - Update user role
-app.put('/api/users/:id/role', async (req, res) => {
+app.put('/api/users/:id/role', requireAuth, requireRole('admin'), async (req, res) => {
   const userId = req.params.id;
   const { role } = req.body;
 
-  if (!role) {
-    return res.status(400).json({ error: 'Role is required' });
+  if (!['admin', 'manager', 'user'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid role' });
   }
 
   try {
@@ -577,8 +977,12 @@ app.put('/api/users/:id/role', async (req, res) => {
 });
 
 // DELETE /api/users/:id - Delete a user
-app.delete('/api/users/:id', async (req, res) => {
+app.delete('/api/users/:id', requireAuth, requireRole('admin'), async (req, res) => {
   const userId = req.params.id;
+
+  if (Number(userId) === req.user.id) {
+    return res.status(400).json({ error: 'You cannot delete your own account' });
+  }
 
   try {
     const [result] = await pool.query('DELETE FROM users WHERE id = ?', [userId]);
@@ -598,13 +1002,20 @@ app.delete('/api/users/:id', async (req, res) => {
 // Centralized error-handling middleware
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
-  res.status(err.status || 500).json({
-    error: err.message || 'Internal Server Error'
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'File exceeds 5 MB limit' });
+    return res.status(400).json({ error: 'Invalid file upload' });
+  }
+  res.status(err.status && err.status < 500 ? err.status : 500).json({
+    error: err.status && err.status < 500 ? 'Invalid request' : 'Internal Server Error'
   });
 });
 
-// Start the server
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-  console.log(`API available at http://localhost:${PORT}/api`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+    console.log(`API available at http://localhost:${PORT}/api`);
+  });
+}
+
+module.exports = app;

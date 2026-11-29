@@ -22,7 +22,10 @@ DB_NAME=excel_flow_analyzer
 
 ## Initialize the Database
 
-Run the following command to create the necessary tables and insert sample data:
+Run the following command to create the necessary tables and insert sample data. Run it
+again when upgrading an existing database; it creates the product catalog and adds the
+unit-aware inventory and stock movement tables, and adds the columns used by new
+point-of-sale transactions without removing existing sales:
 
 ```
 node init-sales-table.js
@@ -54,11 +57,22 @@ The application uses the following API endpoints:
 
 - `GET /api/sales` - Get all sales items
 - `POST /api/sales` - Add a new sales item
+- `POST /api/sales/checkout` - Record a multi-item sale and deduct stock atomically
 - `DELETE /api/sales/:id` - Delete a sales item
 - `POST /api/sales/upload` - Upload Excel file
 - `GET /api/sales/summary` - Get sales summary
+- `GET /api/products` - Get active products and available stock
+- `POST /api/products` - Add a product (manager or admin)
+- `POST /api/products/:id/stock` - Restock a product (manager or admin)
+- `GET /api/inventory/movements` - View opening balances, restocks, and POS sales
 - `POST /api/auth/login` - User login
 - `POST /api/auth/register` - User registration
+
+Inventory supports per-product base units of `pcs`, `kg`, `g`, `L`, and `mL`.
+Pieces are whole-number quantities; measured units support up to three decimal places.
+Existing products and sales are migrated with the `pcs` unit. Movement history begins
+with an opening-balance snapshot when the migration runs; older unlinked sales are not
+reconstructed as stock movements.
 
 ## Troubleshooting
 

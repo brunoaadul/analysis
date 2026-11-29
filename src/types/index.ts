@@ -15,11 +15,42 @@ export interface SalesItem {
   orderNumber: string;
   itemName: string;
   sellingPrice: number;
+  unit?: ProductUnit;
   quantity: string;
   buyingPrice: number;
   paymentMode: string;
   profit: number;
   revenue: number;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  sellingPrice: number;
+  buyingPrice: number;
+  unit: ProductUnit;
+  stockQuantity: number;
+}
+
+export type ProductUnit = "pcs" | "kg" | "g" | "L" | "mL";
+
+export interface InventoryMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  unit: ProductUnit;
+  movementType: "opening" | "restock" | "sale";
+  quantity: number;
+  stockBefore: number;
+  stockAfter: number;
+  referenceNumber: string | null;
+  actorName: string | null;
+  createdAt: string;
+}
+
+export interface CheckoutItem {
+  productId: string;
+  quantity: number;
 }
 
 export interface SalesSummary {

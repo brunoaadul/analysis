@@ -23,6 +23,17 @@ export const API_ENDPOINTS = {
     ADD: `${BASE_API_URL}/sales`,
     DELETE: `${BASE_API_URL}/sales`, // Use with /${id} for specific item
     UPLOAD: `${BASE_API_URL}/sales/upload`,
+    CHECKOUT: `${BASE_API_URL}/sales/checkout`,
+  },
+
+  PRODUCTS: {
+    GET_ALL: `${BASE_API_URL}/products`,
+    ADD: `${BASE_API_URL}/products`,
+    RESTOCK: `${BASE_API_URL}/products`, // Use with /${id}/stock for a stock adjustment
+  },
+
+  INVENTORY: {
+    MOVEMENTS: `${BASE_API_URL}/inventory/movements`,
   }
 };
 

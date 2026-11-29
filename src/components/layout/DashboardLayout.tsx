@@ -6,12 +6,14 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "@/components/ui/sonner";
 import {
   BarChart,
+  Boxes,
   FileSpreadsheet,
   Home,
   List,
   LogOut,
   Menu,
   Settings,
+  ShoppingCart,
   Users,
   X,
 } from "lucide-react";
@@ -95,6 +97,16 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                 to="/sales-list"
                 icon={<List size={18} />}
                 label="Sales Records"
+              />
+              <NavLinkItem
+                to="/pos"
+                icon={<ShoppingCart size={18} />}
+                label="Point of Sale"
+              />
+              <NavLinkItem
+                to="/inventory"
+                icon={<Boxes size={18} />}
+                label="Inventory"
               />
               
               {hasPermission("admin") && (

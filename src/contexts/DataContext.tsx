@@ -1,18 +1,62 @@
 
-import { createContext, useContext, useState, ReactNode, useEffect } from "react";
-import { SalesItem, SalesSummary, DateRangeFilter } from "@/types";
+import { createContext, useCallback, useContext, useState, ReactNode, useEffect } from "react";
+import { CheckoutItem, InventoryMovement, Product, ProductUnit, SalesItem, SalesSummary, DateRangeFilter } from "@/types";
 import { toast } from "@/components/ui/sonner";
-import * as XLSX from 'xlsx';
 import { API_ENDPOINTS } from "@/config/api";
+import { useAuth } from "@/contexts/AuthContext";
 
 interface DataContextType {
   salesData: SalesItem[];
+  products: Product[];
+  inventoryMovements: InventoryMovement[];
   isLoading: boolean;
+  isProductsLoading: boolean;
+  isMovementsLoading: boolean;
+  isCheckoutLoading: boolean;
   uploadExcelFile: (file: File) => Promise<void>;
   addSalesItem: (item: Omit<SalesItem, "id" | "profit" | "revenue">) => Promise<void>;
   deleteSalesItem: (id: string) => Promise<void>;
+  addProduct: (product: Omit<Product, "id">) => Promise<void>;
+  restockProduct: (productId: string, quantity: number) => Promise<void>;
+  checkoutSale: (items: CheckoutItem[], paymentMode: string) => Promise<{
+    orderNumber: string;
+    items: SalesItem[];
+  }>;
   getSalesSummary: () => Promise<SalesSummary>;
   filteredSalesData: (filter?: DateRangeFilter) => SalesItem[];
+}
+
+interface CheckoutResponse {
+  error?: string;
+  orderNumber: string;
+  items: Array<{
+    id: string | number;
+    date: string;
+    order_number: string;
+    item_name: string;
+    selling_price: number | string;
+    unit: ProductUnit;
+    quantity: number | string;
+    buying_price: number | string;
+    payment_mode: string;
+    profit: number | string;
+    revenue: number | string;
+  }>;
+  products: Product[];
+}
+
+interface SalesApiRecord {
+  id: string | number;
+  date: string;
+  order_number: string;
+  item_name: string;
+  selling_price: number | string;
+  unit?: ProductUnit;
+  quantity: number | string;
+  buying_price: number | string;
+  payment_mode: string;
+  profit: number | string;
+  revenue: number | string;
 }
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
@@ -22,31 +66,72 @@ const INITIAL_SALES_DATA: SalesItem[] = [];
 // Using API_ENDPOINTS from config/api.ts
 
 export const DataProvider = ({ children }: { children: ReactNode }) => {
+  const { user } = useAuth();
   const [salesData, setSalesData] = useState<SalesItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [isProductsLoading, setIsProductsLoading] = useState(true);
+  const [inventoryMovements, setInventoryMovements] = useState<InventoryMovement[]>([]);
+  const [isMovementsLoading, setIsMovementsLoading] = useState(true);
+  const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
+
+  const refreshInventoryMovements = useCallback(async () => {
+    setIsMovementsLoading(true);
+    try {
+      const response = await fetch(API_ENDPOINTS.INVENTORY.MOVEMENTS, {
+        credentials: "include"
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `API error: ${response.status}`);
+      }
+      setInventoryMovements(data);
+    } catch (error) {
+      console.error("Error fetching inventory movements:", error);
+      toast.error("Failed to load stock history.");
+    } finally {
+      setIsMovementsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setInventoryMovements([]);
+      setIsMovementsLoading(false);
+      return;
+    }
+    void refreshInventoryMovements();
+  }, [user, refreshInventoryMovements]);
 
   // Fetch data from MySQL database via API
   useEffect(() => {
+    if (!user) {
+      setSalesData([]);
+      setIsLoading(false);
+      return;
+    }
+
     const fetchSalesData = async () => {
       setIsLoading(true);
       try {
         // Fetch data from MySQL via API
-        const response = await fetch(API_ENDPOINTS.SALES.GET_ALL);
+        const response = await fetch(API_ENDPOINTS.SALES.GET_ALL, { credentials: 'include' });
         
         if (!response.ok) {
           throw new Error(`API error: ${response.status}`);
         }
         
-        const data = await response.json();
+        const data: SalesApiRecord[] = await response.json();
         
         // Transform data to match our frontend model if needed
-        const transformedData = data.map((item: any) => ({
+        const transformedData = data.map(item => ({
           id: item.id.toString(),
           date: item.date.substring(0, 10), // Format YYYY-MM-DD
           orderNumber: item.order_number,
           itemName: item.item_name,
           sellingPrice: Number(item.selling_price) || 0,
-          quantity: Number(item.quantity) || 0,
+          unit: item.unit,
+          quantity: String(item.quantity),
           buyingPrice: Number(item.buying_price) || 0,
           paymentMode: item.payment_mode,
           profit: Number(item.profit) || 0,
@@ -64,9 +149,38 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
     };
 
     fetchSalesData();
-  }, []);
+  }, [user]);
 
-  const calculateProfitAndRevenue = (item: Omit<SalesItem, "profit" | "revenue"> & { revenue?: number; profit?: number }) => {
+  useEffect(() => {
+    if (!user) {
+      setProducts([]);
+      setIsProductsLoading(false);
+      return;
+    }
+
+    const fetchProducts = async () => {
+      setIsProductsLoading(true);
+      try {
+        const response = await fetch(API_ENDPOINTS.PRODUCTS.GET_ALL, {
+          credentials: "include"
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || `API error: ${response.status}`);
+        }
+        setProducts(data);
+      } catch (error) {
+        console.error("Error fetching products:", error);
+        toast.error("Failed to load inventory. Please check the server and database setup.");
+      } finally {
+        setIsProductsLoading(false);
+      }
+    };
+
+    fetchProducts();
+  }, [user]);
+
+  const calculateProfitAndRevenue = (item: Omit<SalesItem, "id" | "profit" | "revenue"> & { revenue?: number; profit?: number }) => {
     // Recalculate profit as (sellingPrice - buyingPrice) absolute per record, ignoring quantity
     const revenue = item.sellingPrice || 0; // revenue is selling price, not multiplied by quantity
     const profit = (item.sellingPrice || 0) - (item.buyingPrice || 0); // absolute profit per record
@@ -82,6 +196,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       
       const response = await fetch(API_ENDPOINTS.SALES.UPLOAD, {
         method: 'POST',
+        credentials: 'include',
         body: formData
       });
       
@@ -89,20 +204,21 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
         throw new Error(`API error: ${response.status}`);
       }
       
-      const newItems = await response.json();
+      const newItems: SalesApiRecord[] = await response.json();
       
       // Transform data to match our frontend model if needed
-      const transformedItems = newItems.map((item: any) => ({
+      const transformedItems = newItems.map(item => ({
         id: item.id.toString(),
         date: item.date.substring(0, 10), // Format YYYY-MM-DD
         orderNumber: item.order_number,
         itemName: item.item_name,
-        sellingPrice: item.selling_price,
-        quantity: item.quantity,
-        buyingPrice: item.buying_price,
+        sellingPrice: Number(item.selling_price) || 0,
+        unit: item.unit,
+        quantity: String(item.quantity),
+        buyingPrice: Number(item.buying_price) || 0,
         paymentMode: item.payment_mode,
-        profit: item.profit,
-        revenue: item.revenue
+        profit: Number(item.profit) || 0,
+        revenue: Number(item.revenue) || 0
       }));
       
       setSalesData(prevData => [...prevData, ...transformedItems]);
@@ -141,6 +257,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       // Send to MySQL via API
       const response = await fetch(API_ENDPOINTS.SALES.ADD, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json'
         },
@@ -160,6 +277,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
         orderNumber: addedItem.order_number,
         itemName: addedItem.item_name,
         sellingPrice: addedItem.selling_price,
+        unit: addedItem.unit,
         quantity: addedItem.quantity,
         buyingPrice: addedItem.buying_price,
         paymentMode: addedItem.payment_mode,
@@ -185,7 +303,8 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       
       // Delete from MySQL via API
       const response = await fetch(`${API_ENDPOINTS.SALES.DELETE}/${id}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        credentials: 'include'
       });
       
       if (!response.ok) {
@@ -205,6 +324,84 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
       toast.error("Failed to delete item. Please ensure the server is running and try again.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const addProduct = async (product: Omit<Product, "id">) => {
+    const response = await fetch(API_ENDPOINTS.PRODUCTS.ADD, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(product)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || `API error: ${response.status}`);
+    }
+    setProducts(previous => [...previous, data].sort((a, b) => a.name.localeCompare(b.name)));
+    void refreshInventoryMovements();
+  };
+
+  const restockProduct = async (productId: string, quantity: number) => {
+    const response = await fetch(`${API_ENDPOINTS.PRODUCTS.RESTOCK}/${productId}/stock`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity })
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || `API error: ${response.status}`);
+    }
+    setProducts(previous => previous.map(product => product.id === data.id ? data : product));
+    void refreshInventoryMovements();
+  };
+
+  const checkoutSale = async (items: CheckoutItem[], paymentMode: string) => {
+    setIsCheckoutLoading(true);
+    try {
+      const localDate = new Date();
+      const date = [
+        localDate.getFullYear(),
+        String(localDate.getMonth() + 1).padStart(2, "0"),
+        String(localDate.getDate()).padStart(2, "0")
+      ].join("-");
+      const response = await fetch(API_ENDPOINTS.SALES.CHECKOUT, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date,
+          paymentMode,
+          items: items.map(item => ({ ...item, productId: Number(item.productId) }))
+        })
+      });
+      const data: CheckoutResponse = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || `API error: ${response.status}`);
+      }
+
+      const addedItems: SalesItem[] = data.items.map(item => ({
+        id: String(item.id),
+        date: item.date.substring(0, 10),
+        orderNumber: item.order_number,
+        itemName: item.item_name,
+        sellingPrice: Number(item.selling_price),
+        unit: item.unit,
+        quantity: String(item.quantity),
+        buyingPrice: Number(item.buying_price),
+        paymentMode: item.payment_mode,
+        profit: Number(item.profit),
+        revenue: Number(item.revenue)
+      }));
+      const updatedProducts = new Map(data.products.map(product => [product.id, product]));
+      setSalesData(previous => [...previous, ...addedItems]);
+      setProducts(previous => previous.map(product => updatedProducts.get(product.id) || product));
+      void refreshInventoryMovements();
+
+      return { orderNumber: data.orderNumber, items: addedItems };
+    } finally {
+      setIsCheckoutLoading(false);
     }
   };
 
@@ -234,16 +431,20 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
 
   const getSalesSummary = async (): Promise<SalesSummary> => {
     try {
-      // Aggregate summary from local salesData instead of fetching from backend
-      // Calculate revenue as sum of sellingPrice (not multiplied by quantity)
-      // Calculate profit as sum of (sellingPrice - buyingPrice) absolute per record
-      const totalRevenue = salesData.reduce((sum, item) => sum + (item.sellingPrice || 0), 0);
-      const totalProfit = salesData.reduce(
-        (sum, item) => sum + ((item.sellingPrice || 0) - (item.buyingPrice || 0)),
-        0
-      );
-      const totalSales = salesData.length; // absolute count of sales records
-      const averageOrderValue = totalSales > 0 ? totalRevenue / totalSales : 0;
+      const totalRevenue = salesData.reduce((sum, item) => sum + (Number(item.revenue) || 0), 0);
+      const totalProfit = salesData.reduce((sum, item) => sum + (Number(item.profit) || 0), 0);
+      const totalSales = salesData.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+      const revenuePerOrder = new Map<string, number>();
+      salesData.forEach(item => {
+        const orderKey = item.orderNumber || item.id;
+        revenuePerOrder.set(
+          orderKey,
+          (revenuePerOrder.get(orderKey) || 0) + (Number(item.revenue) || 0)
+        );
+      });
+      const averageOrderValue = revenuePerOrder.size > 0
+        ? totalRevenue / revenuePerOrder.size
+        : 0;
 
       // Sum quantity per product
       const quantityPerProduct: Record<string, number> = {};
@@ -256,7 +457,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
 
       // Prepare topSellingItems array from quantityPerProduct
       const topSellingItems = Object.entries(quantityPerProduct)
-        .map(([itemName, quantity]) => ({ itemName, quantity }))
+        .map(([itemName, quantity]) => ({ name: itemName, quantity }))
         .sort((a, b) => b.quantity - a.quantity)
         .slice(0, 5); // top 5 items
 
@@ -289,10 +490,18 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
 
   const value = {
     salesData,
+    products,
+    inventoryMovements,
     isLoading,
+    isProductsLoading,
+    isMovementsLoading,
+    isCheckoutLoading,
     uploadExcelFile,
     addSalesItem,
     deleteSalesItem,
+    addProduct,
+    restockProduct,
+    checkoutSale,
     getSalesSummary,
     filteredSalesData
   };

@@ -31,13 +31,13 @@ const SalesOverTimeChart = () => {
         dateMap.set(date, {
           revenue: current.revenue + revenue,
           profit: current.profit + profit,
-          sales: current.sales + item.quantity
+          sales: current.sales + (Number(item.quantity) || 0)
         });
       } else {
         dateMap.set(date, { 
           revenue, 
           profit, 
-          sales: item.quantity 
+          sales: Number(item.quantity) || 0
         });
       }
     });
@@ -125,9 +125,15 @@ const SalesOverTimeChart = () => {
   );
 };
 
+interface TooltipEntry {
+  color?: string;
+  name?: string;
+  value?: number | string;
+}
+
 interface TooltipProps {
   active?: boolean;
-  payload?: any[];
+  payload?: TooltipEntry[];
   label?: string;
 }
 
@@ -146,7 +152,7 @@ const CustomTooltip = ({ active, payload, label }: TooltipProps) => {
                 />
                 <span>{entry.name}:</span>
               </div>
-              <span className="font-medium">${entry.value.toFixed(2)}</span>
+              <span className="font-medium">${(Number(entry.value) || 0).toFixed(2)}</span>
             </div>
           ))}
         </div>

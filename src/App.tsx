@@ -11,6 +11,8 @@ import Register from "./pages/Auth/Register";
 import Dashboard from "./pages/Dashboard/Dashboard";
 import SalesAnalysis from "./pages/Sales/SalesAnalysis";
 import SalesList from "./pages/Sales/SalesList";
+import PointOfSale from "./pages/Sales/PointOfSale";
+import Inventory from "./pages/Inventory/Inventory";
 import DataEntry from "./pages/Data/DataEntry";
 import UserManagement from "./pages/Admin/UserManagement";
 import Settings from "./pages/Admin/Settings";
@@ -41,7 +43,6 @@ const AppRoutes = () => {
       <Route path="/register" element={!user ? <Register /> : <Navigate to="/dashboard" replace />} />
       
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
-      
       <Route 
         path="/dashboard" 
         element={
@@ -74,7 +75,28 @@ const AppRoutes = () => {
           </ProtectedRoute>
         } 
       />
-      
+      <Route
+        path="/pos"
+        element={
+          <ProtectedRoute>
+            <DashboardLayout>
+              <PointOfSale />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/inventory"
+        element={
+          <ProtectedRoute>
+            <DashboardLayout>
+              <Inventory />
+            </DashboardLayout>
+          </ProtectedRoute>
+        }
+      />
+
       <Route 
         path="/data-entry" 
         element={

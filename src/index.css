@@ -128,3 +128,43 @@
     @apply text-sm text-muted-foreground;
   }
 }
+
+@media print {
+  @page {
+    margin: 6mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .receipt-dialog,
+  .receipt-dialog * {
+    visibility: visible !important;
+  }
+
+  .receipt-dialog {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    display: block !important;
+    width: 80mm !important;
+    max-width: 80mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .receipt-dialog > :not(.receipt-print) {
+    display: none !important;
+  }
+
+  .receipt-print {
+    width: 100%;
+    color: #000;
+    background: #fff;
+  }
+}

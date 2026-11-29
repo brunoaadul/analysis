@@ -21,21 +21,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     const verifySession = async () => {
       try {
-        // Check if we have a user ID in sessionStorage (not localStorage)
-        const userId = sessionStorage.getItem("userId");
-        
-        if (!userId) {
-          setUser(null);
-          setIsLoading(false);
-          return;
-        }
-        
-        // Verify with the server that this user still exists
         const response = await fetch(API_ENDPOINTS.AUTH.VERIFY_SESSION, {
           method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${userId}`
-          }
+          credentials: 'include'
         });
 
         if (response.ok) {
@@ -43,12 +31,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           setUser(userData);
         } else {
           // If verification fails, clear session storage
-          sessionStorage.removeItem("userId");
           setUser(null);
         }
       } catch (error) {
         console.error('Session verification failed:', error);
-        sessionStorage.removeItem("userId");
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -66,6 +52,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         headers: {
           'Content-Type': 'application/json',
         },
+        credentials: 'include',
         body: JSON.stringify({ email, password }),
       });
 
@@ -74,10 +61,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const userData = await response.json();
-      
-      // Store only the user ID in sessionStorage (not localStorage)
-      // This will be cleared when the browser tab is closed
-      sessionStorage.setItem("userId", userData.id.toString());
       
       setUser(userData);
     } catch (error) {
@@ -95,6 +78,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         headers: {
           'Content-Type': 'application/json',
         },
+        credentials: 'include',
         body: JSON.stringify({ email, password, name }),
       });
 
@@ -103,9 +87,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const userData = await response.json();
-      
-      // Store only the user ID in sessionStorage (not localStorage)
-      sessionStorage.setItem("userId", userData.id.toString());
       
       setUser(userData);
     } catch (error) {
@@ -120,12 +101,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Call logout endpoint (mostly for logging purposes)
       await fetch(API_ENDPOINTS.AUTH.LOGOUT, {
         method: 'POST',
+        credentials: 'include'
       });
     } catch (error) {
       console.error('Logout error:', error);
     } finally {
-      // Clear session storage and user state
-      sessionStorage.removeItem("userId");
       setUser(null);
     }
   };

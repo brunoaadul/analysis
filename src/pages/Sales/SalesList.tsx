@@ -24,7 +24,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from "@/components/ui/sonner";
 import { Download, FileSpreadsheet, Search, Trash } from "lucide-react";
 import PermissionGuard from "@/components/auth/PermissionGuard";
-import * as XLSX from 'xlsx';
 
 const SalesList = () => {
   const { salesData, deleteSalesItem } = useData();
@@ -79,25 +78,36 @@ const SalesList = () => {
       return;
     }
     
-    const workbook = XLSX.utils.book_new();
-    const worksheet = XLSX.utils.json_to_sheet(
-      salesData.map(item => ({
-        Date: item?.date || '',
-        'Order Number': item?.orderNumber || '',
-        'Item Name': item?.itemName || '',
-        'Selling Price': item?.sellingPrice || 0,
-        'Quantity': item?.quantity || 0,
-        'Buying Price': item?.buyingPrice || 0,
-        'Payment Mode': item?.paymentMode || '',
-        'Revenue': item?.revenue || 0,
-        'Profit': item?.profit || 0
-      }))
-    );
+    const escapeCsv = (value: unknown) => {
+      const text = String(value ?? '');
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const rows = [
+      ['Date', 'Order Number', 'Item Name', 'Selling Price', 'Quantity', 'Buying Price', 'Payment Mode', 'Revenue', 'Profit'],
+      ...salesData.map(item => [
+        item?.date || '',
+        item?.orderNumber || '',
+        item?.itemName || '',
+        item?.sellingPrice || 0,
+        item?.quantity || 0,
+        item?.buyingPrice || 0,
+        item?.paymentMode || '',
+        item?.revenue || 0,
+        item?.profit || 0
+      ])
+    ];
+    const csv = rows.map(row => row.map(escapeCsv).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sales_data.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Sales Data');
-    XLSX.writeFile(workbook, 'sales_data.xlsx');
-    
-    toast.success('Successfully exported data to Excel');
+    toast.success('Successfully exported data to CSV');
   };
   
   const formatCurrency = (amount: number | undefined | null) => {
@@ -158,7 +168,7 @@ const SalesList = () => {
                     <TableCell>{item.orderNumber}</TableCell>
                     <TableCell>{item.itemName}</TableCell>
                     <TableCell className="text-right">{formatCurrency(item.sellingPrice)}</TableCell>
-                    <TableCell className="text-right">{item.quantity}</TableCell>
+                    <TableCell className="text-right">{item.quantity} {item.unit || ""}</TableCell>
                     <TableCell className="text-right">{formatCurrency(item.buyingPrice)}</TableCell>
                     <TableCell>{item.paymentMode}</TableCell>
                     <TableCell className="text-right">{formatCurrency(item.revenue)}</TableCell>

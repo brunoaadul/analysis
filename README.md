@@ -97,6 +97,24 @@ The application will be available at:
 - **Frontend**: http://localhost:8080
 - **Backend API**: http://localhost:3001/api
 
+## Deploying to Vercel
+
+The Vite frontend is built into `dist`, and requests under `/api/` are handled by the Express app as a Vercel Function. For a free MySQL-compatible database, TiDB Cloud offers a free tier; its limits and availability are set by TiDB, not Vercel.
+
+1. Create a TiDB Cloud Starter cluster (or another hosted MySQL-compatible database). Vercel Functions cannot connect to a MySQL server running only on your computer.
+2. Connect to the database using TiDB Cloud's SQL Editor and run `db-init.sql` to create the tables. The existing schema uses MySQL-compatible SQL.
+3. Import the repository into Vercel. The included `vercel.json` sets the build command to `npm run build`, the output directory to `dist`, and routes SPA page requests to `index.html`.
+4. Add these environment variables in the Vercel project settings for Production (and Preview if needed):
+   - `DB_HOST`
+   - `DB_USER`
+   - `DB_PASSWORD`
+   - `DB_NAME`
+   - `DB_SSL=true` for TiDB Cloud (TLS); otherwise set it to `false` if your provider does not require TLS
+   - `JWT_SECRET` set to a random secret of at least 32 characters
+5. Deploy the project. Vercel serves the frontend and runs the API from the same origin, so the existing `/api` URLs and session cookies work without a separate API domain.
+
+Vercel Functions have request-size limits. The Excel upload endpoint currently allows files up to 5 MB, so uploads near that limit may exceed Vercel's request limit.
+
 ## Default Login Credentials
 
 | Role    | Email               | Password  |
