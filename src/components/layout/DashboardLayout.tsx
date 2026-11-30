@@ -26,7 +26,7 @@ interface DashboardLayoutProps {
 const DashboardLayout = ({ children }: DashboardLayoutProps) => {
   const { user, logout, hasPermission, isDemoMode } = useAuth();
   const navigate = useNavigate();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleLogout = () => {
     logout();
@@ -69,7 +69,7 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
           variant="outline"
           size="icon"
           onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="rounded-full bg-background"
+          className="rounded-lg bg-card/95 shadow-sm backdrop-blur"
         >
           {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
         </Button>
@@ -77,43 +77,50 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
 
       {/* Sidebar */}
       <div
-        className={`fixed inset-y-0 left-0 transform bg-sidebar text-sidebar-foreground w-64 z-40 transition-transform duration-300 ease-in-out ${
+        className={`fixed inset-y-0 left-0 w-[264px] transform bg-sidebar text-sidebar-foreground z-40 border-r border-sidebar-border shadow-[8px_0_32px_rgba(15,23,42,0.06)] transition-transform duration-200 ease-out ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        } lg:translate-x-0 lg:relative overflow-y-auto`}
+        } lg:inset-y-3 lg:left-3 lg:h-[calc(100%-24px)] lg:w-60 lg:translate-x-0 lg:rounded-2xl lg:border lg:shadow-[0_12px_36px_rgba(15,23,42,0.08)] lg:overflow-y-auto`}
       >
         <div className="flex flex-col h-full">
-          <div className="p-6">
-            <div className="flex items-center gap-2 mb-6">
-              <FileSpreadsheet className="h-6 w-6 text-sidebar-primary" />
-              <span className="font-bold text-xl">Excel Flow</span>
+          <div className="p-5">
+            <div className="flex h-11 items-center gap-3 px-1 mb-5">
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+                <FileSpreadsheet className="h-5 w-5" />
+              </span>
+              <span className="text-[17px] font-semibold tracking-tight">Excel Flow</span>
             </div>
 
-            <div className="space-y-1 mt-8">
-              <NavLinkItem to="/dashboard" icon={<Home size={18} />} label="Dashboard" />
+            <div className="space-y-1">
+              <NavLinkItem to="/dashboard" icon={<Home size={18} />} label="Dashboard" onNavigate={() => setSidebarOpen(false)} />
               <NavLinkItem
                 to="/sales"
                 icon={<BarChart size={18} />}
                 label="Sales Analysis"
+                onNavigate={() => setSidebarOpen(false)}
               />
               <NavLinkItem
                 to="/data-entry"
                 icon={<FileSpreadsheet size={18} />}
                 label="Data Entry"
+                onNavigate={() => setSidebarOpen(false)}
               />
               <NavLinkItem
                 to="/sales-list"
                 icon={<List size={18} />}
                 label="Sales Records"
+                onNavigate={() => setSidebarOpen(false)}
               />
               <NavLinkItem
                 to="/pos"
                 icon={<ShoppingCart size={18} />}
                 label="Point of Sale"
+                onNavigate={() => setSidebarOpen(false)}
               />
               <NavLinkItem
                 to="/inventory"
                 icon={<Boxes size={18} />}
                 label="Inventory"
+                onNavigate={() => setSidebarOpen(false)}
               />
               
               {hasPermission("admin") && (
@@ -121,6 +128,7 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                   to="/user-management"
                   icon={<Users size={18} />}
                   label="User Management"
+                  onNavigate={() => setSidebarOpen(false)}
                 />
               )}
               
@@ -129,21 +137,22 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
                   to="/settings"
                   icon={<Settings size={18} />}
                   label="Settings"
+                  onNavigate={() => setSidebarOpen(false)}
                 />
               )}
             </div>
           </div>
 
-          <div className="mt-auto p-4 border-t border-sidebar-border">
+          <div className="mt-auto p-3 border-t border-sidebar-border">
             {user && (
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Avatar>
+              <div className="flex items-center justify-between rounded-xl px-1 py-1">
+                <div className="flex min-w-0 items-center gap-3">
+                  <Avatar className="h-9 w-9 border border-sidebar-border">
                     <AvatarImage src={normalizeUrl(user.avatarUrl)} alt={user.name} />
                     <AvatarFallback>{getInitials(user.name)}</AvatarFallback>
                   </Avatar>
-                  <div>
-                    <p className="text-sm font-medium">{user.name}</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{user.name}</p>
                     <p className="text-xs text-sidebar-foreground/70 capitalize">
                       {user.role}
                     </p>
@@ -164,10 +173,10 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
       </div>
 
       {/* Main content */}
-      <div className="flex-1 overflow-y-auto">
-        <main className="p-4 md:p-6 max-w-7xl mx-auto">
+      <div className="flex-1 overflow-y-auto lg:pl-[252px]">
+        <main className="p-4 pt-16 md:p-6 lg:p-8 lg:pt-8 max-w-[1500px] mx-auto animate-[fade-in_180ms_ease-out]">
           {isDemoMode && (
-            <div className="mb-5 flex flex-col gap-3 rounded-md border border-primary/20 bg-primary/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <div className="mb-5 flex flex-col gap-3 rounded-xl border border-primary/15 bg-primary/[0.045] px-4 py-3 text-sm shadow-[0_1px_2px_rgba(15,23,42,0.02)] sm:flex-row sm:items-center sm:justify-between">
               <p>
                 <span className="font-semibold text-primary">Browser demo</span>
                 <span className="ml-2 text-muted-foreground">
@@ -190,17 +199,19 @@ interface NavLinkItemProps {
   to: string;
   icon: ReactNode;
   label: string;
+  onNavigate?: () => void;
 }
 
-const NavLinkItem = ({ to, icon, label }: NavLinkItemProps) => {
+const NavLinkItem = ({ to, icon, label, onNavigate }: NavLinkItemProps) => {
   return (
     <NavLink
       to={to}
+      onClick={onNavigate}
       className={({ isActive }) =>
-        `flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
+        `group flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-[background-color,color,transform] duration-150 ${
           isActive
-            ? "bg-sidebar-accent text-sidebar-accent-foreground"
-            : "text-sidebar-foreground/80 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
+            ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_rgba(15,118,110,0.04)]"
+            : "text-sidebar-foreground/65 hover:text-sidebar-foreground hover:bg-sidebar-accent/55"
         }`
       }
     >

@@ -4,14 +4,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { BarChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { TrendingUp, DollarSign, ShoppingCart, ArrowUpRight } from "lucide-react";
-import SalesChat from "@/components/sales/SalesChat";
-import SalesOverTimeChart from "@/components/sales/SalesOverTimeChart";
 import { SalesSummary } from "@/types";
-
-// Define COLORS for pie chart
-const COLORS = ["#0088FE", "#00C49F", "#FFBB28", "#FF8042", "#8884D8"];
+import { addDays, format, isValid, parseISO, startOfISOWeek, subDays } from "date-fns";
 
 const Dashboard = () => {
   const { getSalesSummary, salesData } = useData();
@@ -42,134 +38,58 @@ const Dashboard = () => {
     fetchSummary();
   }, [getSalesSummary]);
   
-  // Generate time-based sales data for the charts based on actual salesData
   const getTimeBasedData = () => {
     if (!salesData || salesData.length === 0) {
       return [];
     }
 
-    const data: { name: string; revenue: number; profit: number }[] = [];
+    const dailyTotals = new Map<string, { revenue: number; profit: number }>();
+    salesData.forEach(item => {
+      const date = parseISO(item.date.slice(0, 10));
+      if (!isValid(date)) return;
 
-    // Helper function to get week number of a date (ISO week)
-    const getWeekNumber = (date: Date) => {
-      const tempDate = new Date(date.getTime());
-      tempDate.setHours(0, 0, 0, 0);
-      // Thursday in current week decides the year
-      tempDate.setDate(tempDate.getDate() + 3 - ((tempDate.getDay() + 6) % 7));
-      const week1 = new Date(tempDate.getFullYear(), 0, 4);
-      return (
-        1 +
-        Math.round(
-          ((tempDate.getTime() - week1.getTime()) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7
-        )
-      );
-    };
+      const key = format(date, "yyyy-MM-dd");
+      const totals = dailyTotals.get(key) || { revenue: 0, profit: 0 };
+      totals.revenue += Number(item.revenue) || 0;
+      totals.profit += Number(item.profit) || 0;
+      dailyTotals.set(key, totals);
+    });
 
-    const now = new Date();
+    if (dailyTotals.size === 0) return [];
 
     if (period === "daily") {
-      // Show sales for today only
-      const todayStr = now.toISOString().substring(0, 10);
-      const todaySales = salesData.filter(item => item.date === todayStr);
-      const totalRevenue = todaySales.reduce((sum, item) => sum + (item.revenue || 0), 0);
-      const totalProfit = todaySales.reduce((sum, item) => sum + (item.profit || 0), 0);
-      data.push({
-        name: "Today",
-        revenue: totalRevenue,
-        profit: totalProfit
-      });
-    } else if (period === "weekly") {
-      // Aggregate weekly sales starting from first sale week
-      // Find earliest sale date
-      const dates = salesData.map(item => new Date(item.date));
-      const minDate = new Date(Math.min(...dates.map(d => d.getTime())));
-      const startYear = minDate.getFullYear();
-      const startWeek = getWeekNumber(minDate);
-
-      // Group sales by year-week
-      const salesByWeek: Record<string, { revenue: number; profit: number }> = {};
-
-      salesData.forEach(item => {
-        const date = new Date(item.date);
-        const year = date.getFullYear();
-        const week = getWeekNumber(date);
-        const key = `${year}-W${week}`;
-        if (!salesByWeek[key]) {
-          salesByWeek[key] = { revenue: 0, profit: 0 };
-        }
-        salesByWeek[key].revenue += item.revenue || 0;
-        salesByWeek[key].profit += item.profit || 0;
-      });
-
-      // Sort keys by actual week start date and prepare data array
-      const sortedKeys = Object.keys(salesByWeek).sort((a, b) => {
-        // a and b are strings like "2023-W15"
-        const [aYear, aWeek] = a.split("-W").map(Number);
-        const [bYear, bWeek] = b.split("-W").map(Number);
-
-        // Get date of Monday of the week
-        const getDateOfISOWeek = (week: number, year: number) => {
-          const simple = new Date(year, 0, 1 + (week - 1) * 7);
-          const dow = simple.getDay();
-          const ISOweekStart = simple;
-          if (dow <= 4) {
-            ISOweekStart.setDate(simple.getDate() - simple.getDay() + 1);
-          } else {
-            ISOweekStart.setDate(simple.getDate() + 8 - simple.getDay());
-          }
-          return ISOweekStart;
+      const latestDate = parseISO(Array.from(dailyTotals.keys()).sort().pop()!);
+      const firstDate = subDays(latestDate, 29);
+      return Array.from({ length: 30 }, (_, index) => {
+        const date = addDays(firstDate, index);
+        const totals = dailyTotals.get(format(date, "yyyy-MM-dd"));
+        return {
+          name: format(date, "MMM d"),
+          revenue: totals?.revenue || 0,
+          profit: totals?.profit || 0
         };
-
-        const aDate = getDateOfISOWeek(aWeek, aYear);
-        const bDate = getDateOfISOWeek(bWeek, bYear);
-
-        return aDate.getTime() - bDate.getTime();
-      });
-
-      sortedKeys.forEach(key => {
-        // Format label as "YYYY-Www"
-        data.push({
-          name: key,
-          revenue: salesByWeek[key].revenue,
-          profit: salesByWeek[key].profit
-        });
-      });
-    } else if (period === "monthly") {
-      // Aggregate sales by actual months present in salesData
-      const salesByMonth: Record<string, { revenue: number; profit: number }> = {};
-
-      salesData.forEach(item => {
-        const date = new Date(item.date);
-        const monthKey = date.toLocaleString("default", { year: "numeric", month: "short" }); // e.g. "2023 Apr"
-        if (!salesByMonth[monthKey]) {
-          salesByMonth[monthKey] = { revenue: 0, profit: 0 };
-        }
-        salesByMonth[monthKey].revenue += item.revenue || 0;
-        salesByMonth[monthKey].profit += item.profit || 0;
-      });
-
-      // Sort months chronologically by date
-      const sortedMonths = Object.keys(salesByMonth).sort((a, b) => {
-        const [aYear, aMonth] = a.split(" ");
-        const [bYear, bMonth] = b.split(" ");
-        const monthNameToNumber = (monthName: string) => {
-          return new Date(Date.parse(monthName + " 1, 2000")).getMonth();
-        };
-        const aDate = new Date(Number(aYear), monthNameToNumber(aMonth), 1);
-        const bDate = new Date(Number(bYear), monthNameToNumber(bMonth), 1);
-        return aDate.getTime() - bDate.getTime();
-      });
-
-      sortedMonths.forEach(monthKey => {
-        data.push({
-          name: monthKey,
-          revenue: salesByMonth[monthKey].revenue,
-          profit: salesByMonth[monthKey].profit
-        });
       });
     }
 
-    return data;
+    const groupedTotals = new Map<string, { name: string; revenue: number; profit: number }>();
+    dailyTotals.forEach((totals, key) => {
+      const date = parseISO(key);
+      const groupDate = period === "weekly" ? startOfISOWeek(date) : date;
+      const groupKey = period === "weekly"
+        ? format(groupDate, "yyyy-MM-dd")
+        : format(date, "yyyy-MM");
+      const groupName = period === "weekly"
+        ? `Week of ${format(groupDate, "MMM d")}`
+        : format(date, "MMM yyyy");
+      const group = groupedTotals.get(groupKey) || { name: groupName, revenue: 0, profit: 0 };
+      group.revenue += totals.revenue;
+      group.profit += totals.profit;
+      groupedTotals.set(groupKey, group);
+    });
+
+    return Array.from(groupedTotals.entries())
+      .sort(([firstKey], [secondKey]) => firstKey.localeCompare(secondKey))
+      .map(([, group]) => group);
   };
   
   const timeData = getTimeBasedData();
@@ -266,26 +186,57 @@ const Dashboard = () => {
         <Card className="col-span-2">
           <CardHeader>
             <CardTitle>Sales Over Time</CardTitle>
-            <Tabs defaultValue="weekly" className="w-full">
+            <Tabs value={period} onValueChange={setPeriod} className="w-full">
               <TabsList className="grid w-full max-w-xs grid-cols-3">
-                <TabsTrigger value="daily" onClick={() => setPeriod("daily")}>Daily</TabsTrigger>
-                <TabsTrigger value="weekly" onClick={() => setPeriod("weekly")}>Weekly</TabsTrigger>
-                <TabsTrigger value="monthly" onClick={() => setPeriod("monthly")}>Monthly</TabsTrigger>
+                <TabsTrigger value="daily">Daily</TabsTrigger>
+                <TabsTrigger value="weekly">Weekly</TabsTrigger>
+                <TabsTrigger value="monthly">Monthly</TabsTrigger>
               </TabsList>
             </Tabs>
           </CardHeader>
           <CardContent>
             <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={timeData} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="name" />
-                  <YAxis />
-                  <Tooltip formatter={(value) => [`Ksh ${Number(value).toFixed(2)}`, undefined]} />
-                  <Area type="monotone" dataKey="revenue" stroke="#8884d8" fill="#8884d8" />
-                  <Area type="monotone" dataKey="profit" stroke="#82ca9d" fill="#82ca9d" />
-                </BarChart>
-              </ResponsiveContainer>
+              {timeData.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={timeData} margin={{ top: 12, right: 16, left: 12, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.3} />
+                    <XAxis dataKey="name" tick={{ fontSize: 12 }} minTickGap={24} />
+                    <YAxis
+                      width={76}
+                      tick={{ fontSize: 12 }}
+                      tickFormatter={value => `Ksh ${Number(value).toLocaleString()}`}
+                    />
+                    <Tooltip formatter={value => [`Ksh ${formatCurrency(Number(value))}`, undefined]} />
+                    <Legend />
+                    <Area
+                      type="monotone"
+                      dataKey="revenue"
+                      name="Revenue"
+                      stroke="hsl(var(--primary))"
+                      fill="hsl(var(--primary))"
+                      fillOpacity={0.16}
+                      strokeWidth={2}
+                      dot={{ r: timeData.length === 1 ? 4 : 2, strokeWidth: 1 }}
+                      activeDot={{ r: 5 }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="profit"
+                      name="Profit"
+                      stroke="#17b884"
+                      fill="#17b884"
+                      fillOpacity={0.1}
+                      strokeWidth={2}
+                      dot={{ r: timeData.length === 1 ? 4 : 2, strokeWidth: 1 }}
+                      activeDot={{ r: 5 }}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                  No sales data available yet. Record a sale to see trends here.
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
