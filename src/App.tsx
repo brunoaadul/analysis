@@ -39,10 +39,14 @@ const AppRoutes = () => {
   
   return (
     <Routes>
+      <Route path="/demo" element={<Navigate to="/dashboard?demo=1" replace />} />
       <Route path="/login" element={!user ? <Login /> : <Navigate to="/dashboard" replace />} />
       <Route path="/register" element={!user ? <Register /> : <Navigate to="/dashboard" replace />} />
       
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route
+        path="/"
+        element={<Navigate to={import.meta.env.BASE_URL === "/" ? "/dashboard" : "/demo"} replace />}
+      />
       <Route 
         path="/dashboard" 
         element={
@@ -140,7 +144,7 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL}>
         <AuthProvider>
           <DataProvider>
             <AppRoutes />

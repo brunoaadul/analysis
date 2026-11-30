@@ -51,6 +51,19 @@ Or run them separately:
    npm run dev
    ```
 
+## Database-Free Demo
+
+Start only the frontend with `npm run dev`, then open `http://localhost:8080/demo`.
+The demo signs in automatically and uses generated sales data without calling the API
+or connecting to MySQL. It represents 1.2 million synthetic sales on demand; the sales
+list is paginated, while dashboards and reports use aggregated data.
+
+Point-of-sale checkouts, products, restocks, stock history, manual sales, imported
+workbooks, demo users, and settings are stored in that browser's local storage. They
+are not written to the configured database. Use **Reset demo data** in the app banner
+to restore the sample workspace. Browser storage is local to the current browser and
+device.
+
 ## API Endpoints
 
 The application uses the following API endpoints:

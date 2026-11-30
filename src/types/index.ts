@@ -21,6 +21,7 @@ export interface SalesItem {
   paymentMode: string;
   profit: number;
   revenue: number;
+  recordCount?: number;
 }
 
 export interface Product {

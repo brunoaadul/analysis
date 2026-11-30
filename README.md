@@ -115,6 +115,23 @@ The Vite frontend is built into `dist`, and requests under `/api/` are handled b
 
 Vercel Functions have request-size limits. The Excel upload endpoint currently allows files up to 5 MB, so uploads near that limit may exceed Vercel's request limit.
 
+## Deploying the Database-Free Demo to GitHub Pages
+
+The `Deploy demo to GitHub Pages` workflow builds the static app and publishes it
+automatically whenever code is pushed to `master`. It does not require MySQL or
+application secrets. The interactive demo runs in the visitor's browser and stores
+changes in that browser's local storage.
+
+To enable deployment once:
+
+1. Open the repository's **Settings → Pages**.
+2. Set **Build and deployment → Source** to **GitHub Actions**.
+3. Push to `master` or run the workflow manually from the **Actions** tab.
+
+For this repository, the demo will be available at
+`https://brunoaadul.github.io/analysis/demo`. The Pages build configures the repository
+subpath and a static SPA fallback so direct links and refreshes work.
+
 ## Default Login Credentials
 
 | Role    | Email               | Password  |

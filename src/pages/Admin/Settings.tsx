@@ -1,5 +1,7 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { useData } from "@/contexts/DataContext";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,8 +11,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/sonner";
 import { BellRing, Mail, Save } from "lucide-react";
 import PermissionGuard from "@/components/auth/PermissionGuard";
+import { loadDemoSettings, saveDemoSettings } from "@/demo/demoData";
 
 const Settings = () => {
+  const { isDemoMode } = useAuth();
+  const { products, getSalesSummary, salesRecordCount, exportSalesCsv } = useData();
   const [settings, setSettings] = useState({
     companyName: "Cereaslplace",
     taxRate: "0",
@@ -20,13 +25,69 @@ const Settings = () => {
     currency: "KSH",
     dataRetention: "12"
   });
+
+  useEffect(() => {
+    if (isDemoMode) setSettings(loadDemoSettings());
+  }, [isDemoMode]);
   
   const handleInputChange = (field: string, value: string | boolean) => {
     setSettings(prev => ({ ...prev, [field]: value }));
   };
   
   const handleSave = () => {
+    if (isDemoMode) saveDemoSettings(settings);
     toast.success("Settings saved successfully");
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      const { default: ExcelJS } = await import("exceljs");
+      const workbook = new ExcelJS.Workbook();
+      const settingsSheet = workbook.addWorksheet("Settings");
+      settingsSheet.addRows([
+        ["Setting", "Value"],
+        ...Object.entries(settings)
+      ]);
+      const inventorySheet = workbook.addWorksheet("Inventory");
+      inventorySheet.addRow(["Product", "Unit", "On hand", "Selling price"]);
+      products.forEach(product => inventorySheet.addRow([
+        product.name, product.unit, product.stockQuantity, product.sellingPrice
+      ]));
+      const summary = await getSalesSummary();
+      const salesSheet = workbook.addWorksheet("Sales summary");
+      salesSheet.addRows([
+        ["Metric", "Value"],
+        ["Records represented", salesRecordCount],
+        ["Revenue", summary.totalRevenue],
+        ["Profit", summary.totalProfit],
+        ["Units sold", summary.totalSales],
+        ["Average order value", summary.averageOrderValue]
+      ]);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "cerealsplace-summary.xlsx";
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success("Workbook exported");
+    } catch (error) {
+      console.error("Error exporting workbook:", error);
+      toast.error(error instanceof Error ? error.message : "Unable to export workbook");
+    }
+  };
+
+  const handleBackupSettings = () => {
+    const blob = new Blob([JSON.stringify(settings, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cerealsplace-settings.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success("Settings backup downloaded");
   };
   
   return (
@@ -189,20 +250,20 @@ const Settings = () => {
                 <div className="pt-4">
                   <h3 className="font-medium mb-2">Data Export Options</h3>
                   <div className="flex flex-col gap-2">
-                    <Button variant="outline" className="justify-start">
+                    <Button variant="outline" className="justify-start" onClick={() => void handleExportExcel()}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" className="mr-2" viewBox="0 0 16 16">
                         <path d="M5.884 6.68a.5.5 0 1 0-.768.64L7.349 10l-2.233 2.68a.5.5 0 0 0 .768.64L8 10.781l2.116 2.54a.5.5 0 0 0 .768-.641L8.651 10l2.233-2.68a.5.5 0 0 0-.768-.64L8 9.219l-2.116-2.54z"/>
                         <path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2M9.5 3A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h5.5v2z"/>
                       </svg>
-                      Export All Data (Excel)
+                      Export Summary and Inventory (Excel)
                     </Button>
-                    <Button variant="outline" className="justify-start">
+                    <Button variant="outline" className="justify-start" onClick={() => void exportSalesCsv()}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" className="mr-2" viewBox="0 0 16 16">
                         <path d="M9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V4.5L9.5 0zm0 1v2A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h5.5z"/>
                       </svg>
-                      Export All Data (CSV)
+                      Export Sales Data (CSV)
                     </Button>
-                    <Button variant="outline" className="justify-start">
+                    <Button variant="outline" className="justify-start" onClick={handleBackupSettings}>
                       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" className="mr-2" viewBox="0 0 16 16">
                         <path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.5 3A1.5 1.5 0 0 0 11 4.5h2V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h5.5v2z"/>
                         <path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/>

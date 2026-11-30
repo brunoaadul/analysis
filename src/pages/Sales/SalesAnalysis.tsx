@@ -122,7 +122,7 @@ const SalesAnalysis = () => {
     salesData.forEach(item => {
       const paymentMode = item.paymentMode;
       const count = paymentMap.get(paymentMode) || 0;
-      paymentMap.set(paymentMode, count + 1);
+      paymentMap.set(paymentMode, count + (item.recordCount || 1));
     });
     
     return Array.from(paymentMap.entries())
@@ -133,6 +133,7 @@ const SalesAnalysis = () => {
   const dailyData = prepareDailyData();
   const itemData = prepareItemData();
   const paymentData = preparePaymentData();
+  const transactionCount = salesData.reduce((total, item) => total + (item.recordCount || 1), 0);
   
   return (
     <div className="space-y-6">
@@ -470,7 +471,7 @@ const SalesAnalysis = () => {
                     <div>
                       <p className="font-medium">{method.name}</p>
                       <p className="text-sm text-muted-foreground">
-                        {((method.value / salesData.length) * 100).toFixed(1)}% of transactions
+                        {((method.value / transactionCount) * 100).toFixed(1)}% of transactions
                       </p>
                     </div>
                     <div className="text-2xl font-bold">{method.value}</div>

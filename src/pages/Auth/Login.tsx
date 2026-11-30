@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -23,8 +23,8 @@ const Login = () => {
       await login(email, password);
       toast.success("Login successful");
       navigate("/dashboard");
-    } catch (error: any) {
-      toast.error(error.message || "Failed to login");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to login");
     } finally {
       setIsLoading(false);
     }
@@ -78,12 +78,18 @@ const Login = () => {
           <CardFooter className="flex justify-center">
             <p className="text-sm text-muted-foreground">
               Don't have an account?{" "}
-              <a href="/register" className="text-brand-600 hover:underline">
+              <Link to="/register" className="text-brand-600 hover:underline">
                 Register
-              </a>
+              </Link>
             </p>
           </CardFooter>
         </Card>
+        <p className="mt-5 text-center text-sm text-muted-foreground">
+          Want to explore first?{" "}
+          <Link to="/demo" className="font-medium text-primary hover:underline">
+            Open the database-free demo
+          </Link>
+        </p>
       </div>
     </div>
   );

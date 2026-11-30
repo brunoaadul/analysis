@@ -68,7 +68,7 @@ const DataEntry = () => {
     onDrop: (acceptedFiles) => {
       const file = acceptedFiles[0];
       if (file) {
-        uploadExcelFile(file);
+        void uploadExcelFile(file);
       }
     }
   });

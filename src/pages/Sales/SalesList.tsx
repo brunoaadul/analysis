@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useData } from "@/contexts/DataContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { SalesItem } from "@/types";
@@ -26,34 +26,31 @@ import { Download, FileSpreadsheet, Search, Trash } from "lucide-react";
 import PermissionGuard from "@/components/auth/PermissionGuard";
 
 const SalesList = () => {
-  const { salesData, deleteSalesItem } = useData();
+  const { salesData, deleteSalesItem, getSalesPage, exportSalesCsv, salesRecordCount, isDemoMode } = useData();
   const { hasPermission } = useAuth();
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState<SalesItem | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   
   const itemsPerPage = 10;
-  
-  // Filter items by search term
-  const filteredItems = (salesData || []).filter(item => {
-    if (!item) return false;
-    
-    const searchLower = search.toLowerCase();
-    return (
-      (item.itemName?.toLowerCase() || '').includes(searchLower) ||
-      (item.orderNumber?.toLowerCase() || '').includes(searchLower) ||
-      (item.paymentMode?.toLowerCase() || '').includes(searchLower)
-    );
-  });
-  
-  // Paginate items
-  const paginatedItems = filteredItems.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 180);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const salesPage = useMemo(
+    () => getSalesPage(debouncedSearch, currentPage, itemsPerPage),
+    [getSalesPage, debouncedSearch, currentPage]
   );
-  
-  const totalPages = Math.ceil(filteredItems.length / itemsPerPage);
+  const paginatedItems = salesPage.items;
+  const totalPages = Math.ceil(salesPage.total / itemsPerPage);
+  const visiblePages = Array.from(
+    { length: Math.min(5, Math.max(0, Math.min(totalPages, currentPage + 2) - Math.max(1, currentPage - 2) + 1)) },
+    (_, index) => Math.max(1, currentPage - 2) + index
+  );
   
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
@@ -73,41 +70,11 @@ const SalesList = () => {
   };
   
   const exportToExcel = () => {
-    if (!salesData || salesData.length === 0) {
+    if (salesRecordCount === 0) {
       toast.error('No data to export');
       return;
     }
-    
-    const escapeCsv = (value: unknown) => {
-      const text = String(value ?? '');
-      return `"${text.replace(/"/g, '""')}"`;
-    };
-    const rows = [
-      ['Date', 'Order Number', 'Item Name', 'Selling Price', 'Quantity', 'Buying Price', 'Payment Mode', 'Revenue', 'Profit'],
-      ...salesData.map(item => [
-        item?.date || '',
-        item?.orderNumber || '',
-        item?.itemName || '',
-        item?.sellingPrice || 0,
-        item?.quantity || 0,
-        item?.buyingPrice || 0,
-        item?.paymentMode || '',
-        item?.revenue || 0,
-        item?.profit || 0
-      ])
-    ];
-    const csv = rows.map(row => row.map(escapeCsv).join(',')).join('\r\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'sales_data.csv';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    
-    toast.success('Successfully exported data to CSV');
+    void exportSalesCsv();
   };
   
   const formatCurrency = (amount: number | undefined | null) => {
@@ -120,7 +87,9 @@ const SalesList = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Sales Records</h1>
-          <p className="text-muted-foreground">View and manage your sales data</p>
+          <p className="text-muted-foreground">
+            View and manage {salesRecordCount.toLocaleString()} {isDemoMode ? "simulated " : ""}sales records
+          </p>
         </div>
         
         <div className="flex flex-col sm:flex-row gap-2">
@@ -130,7 +99,10 @@ const SalesList = () => {
               placeholder="Search records..."
               className="pl-8"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
             />
           </div>
           
@@ -194,7 +166,7 @@ const SalesList = () => {
               ) : (
                 <TableRow>
                   <TableCell colSpan={10} className="h-24 text-center">
-                    {salesData.length === 0 ? (
+                    {salesRecordCount === 0 ? (
                       <div className="flex flex-col items-center justify-center text-muted-foreground">
                         <FileSpreadsheet className="h-8 w-8 mb-2" />
                         <p>No sales data available</p>
@@ -227,7 +199,17 @@ const SalesList = () => {
                   />
                 </PaginationItem>
                 
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+                {currentPage > 3 && (
+                  <>
+                    <PaginationItem>
+                      <PaginationLink href="#" onClick={event => { event.preventDefault(); handlePageChange(1); }}>
+                        1
+                      </PaginationLink>
+                    </PaginationItem>
+                    <PaginationItem><span className="px-2 text-muted-foreground">…</span></PaginationItem>
+                  </>
+                )}
+                {visiblePages.map(page => (
                   <PaginationItem key={page}>
                     <PaginationLink 
                       href="#" 
@@ -241,6 +223,16 @@ const SalesList = () => {
                     </PaginationLink>
                   </PaginationItem>
                 ))}
+                {currentPage < totalPages - 2 && (
+                  <>
+                    <PaginationItem><span className="px-2 text-muted-foreground">…</span></PaginationItem>
+                    <PaginationItem>
+                      <PaginationLink href="#" onClick={event => { event.preventDefault(); handlePageChange(totalPages); }}>
+                        {totalPages}
+                      </PaginationLink>
+                    </PaginationItem>
+                  </>
+                )}
                 
                 <PaginationItem>
                   <PaginationNext 

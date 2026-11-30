@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "@/components/ui/sonner";
+import { resetDemoState } from "@/demo/demoData";
 import {
   BarChart,
   Boxes,
@@ -23,7 +24,7 @@ interface DashboardLayoutProps {
 }
 
 const DashboardLayout = ({ children }: DashboardLayoutProps) => {
-  const { user, logout, hasPermission } = useAuth();
+  const { user, logout, hasPermission, isDemoMode } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -31,6 +32,12 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
     logout();
     toast.success("Logged out successfully");
     navigate("/login");
+  };
+
+  const handleResetDemo = () => {
+    if (!window.confirm("Reset this browser's demo data and return to the original sample?")) return;
+    resetDemoState();
+    window.location.replace(new URL(`${import.meta.env.BASE_URL}demo`, window.location.origin));
   };
 
   const getInitials = (name: string) => {
@@ -159,6 +166,19 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
       {/* Main content */}
       <div className="flex-1 overflow-y-auto">
         <main className="p-4 md:p-6 max-w-7xl mx-auto">
+          {isDemoMode && (
+            <div className="mb-5 flex flex-col gap-3 rounded-md border border-primary/20 bg-primary/5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <p>
+                <span className="font-semibold text-primary">Browser demo</span>
+                <span className="ml-2 text-muted-foreground">
+                  1.2M generated sales · changes stay in this browser · no database connection
+                </span>
+              </p>
+              <Button variant="outline" size="sm" onClick={handleResetDemo} className="shrink-0">
+                Reset demo data
+              </Button>
+            </div>
+          )}
           {children}
         </main>
       </div>

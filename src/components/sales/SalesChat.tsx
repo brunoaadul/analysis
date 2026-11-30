@@ -98,7 +98,7 @@ const SalesChat = () => {
               >
                 {message.senderId !== user?.id && (
                   <Avatar className="h-8 w-8">
-                    <AvatarImage src={message.senderId === "assistant" ? "/placeholder.svg" : undefined} />
+                    <AvatarImage />
                     <AvatarFallback className={message.isSystemMessage ? "bg-primary/20 text-primary" : ""}>
                       {getInitials(message.senderName)}
                     </AvatarFallback>

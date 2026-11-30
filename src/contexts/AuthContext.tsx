@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { User, UserRole } from "@/types";
 import { API_ENDPOINTS } from "@/config/api";
+import { DEMO_USER } from "@/demo/demoData";
 
 interface AuthContextType {
   user: User | null;
@@ -9,6 +11,7 @@ interface AuthContextType {
   logout: () => void;
   signup: (email: string, password: string, name: string) => Promise<void>;
   hasPermission: (requiredRole: UserRole) => boolean;
+  isDemoMode: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -16,9 +19,31 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    const enteredDemoLink = location.pathname === "/demo" ||
+      new URLSearchParams(location.search).get("demo") === "1";
+    const demoSession = enteredDemoLink ||
+      window.sessionStorage.getItem("cerealsplace-demo-session") === "true";
+
+    if (demoSession) {
+      window.sessionStorage.setItem("cerealsplace-demo-session", "true");
+      setIsDemoMode(true);
+      setUser(DEMO_USER);
+      setIsLoading(false);
+    }
+  }, [location.pathname, location.search]);
 
   // Check session status on component mount
   useEffect(() => {
+    if (location.pathname === "/demo" ||
+        new URLSearchParams(location.search).get("demo") === "1" ||
+        window.sessionStorage.getItem("cerealsplace-demo-session") === "true") {
+      return;
+    }
+
     const verifySession = async () => {
       try {
         const response = await fetch(API_ENDPOINTS.AUTH.VERIFY_SESSION, {
@@ -42,9 +67,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
 
     verifySession();
-  }, []);
+  }, [location.pathname, location.search]);
 
   const login = async (email: string, password: string) => {
+    if (isDemoMode) {
+      setUser(DEMO_USER);
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await fetch(API_ENDPOINTS.AUTH.LOGIN, {
@@ -63,14 +92,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const userData = await response.json();
       
       setUser(userData);
-    } catch (error) {
-      throw error;
     } finally {
       setIsLoading(false);
     }
   };
 
   const signup = async (email: string, password: string, name: string) => {
+    if (isDemoMode) {
+      setUser({ ...DEMO_USER, id: `demo-user-${Date.now()}`, email, name, role: "user" });
+      return;
+    }
     setIsLoading(true);
     try {
       const response = await fetch(API_ENDPOINTS.AUTH.REGISTER, {
@@ -89,14 +120,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const userData = await response.json();
       
       setUser(userData);
-    } catch (error) {
-      throw error;
     } finally {
       setIsLoading(false);
     }
   };
 
   const logout = async () => {
+    if (isDemoMode) {
+      window.sessionStorage.removeItem("cerealsplace-demo-session");
+      setIsDemoMode(false);
+      setUser(null);
+      return;
+    }
     try {
       // Call logout endpoint (mostly for logging purposes)
       await fetch(API_ENDPOINTS.AUTH.LOGOUT, {
@@ -128,7 +163,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     login,
     logout,
     signup,
-    hasPermission
+    hasPermission,
+    isDemoMode
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../contexts/AuthContext";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
@@ -9,9 +9,11 @@ import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar"
 import { User, UserRole } from "../../types";
 import { Shield, UserPlus } from "lucide-react";
 import PermissionGuard from "../../components/auth/PermissionGuard";
+import { toast } from "@/components/ui/sonner";
+import { loadDemoUsers, saveDemoUsers } from "@/demo/demoData";
 
 const UserManagement = () => {
-  const { user } = useAuth();
+  const { user, isDemoMode } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [formData, setFormData] = useState({
     name: "",
@@ -21,7 +23,12 @@ const UserManagement = () => {
   });
   const [loading, setLoading] = useState(false);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
+    if (isDemoMode) {
+      setUsers(loadDemoUsers());
+      return;
+    }
+
     try {
       const response = await fetch("/api/users", { credentials: 'include' });
       if (!response.ok) throw new Error("Failed to fetch users");
@@ -30,11 +37,11 @@ const UserManagement = () => {
     } catch (error) {
       console.error("Error fetching users:", error);
     }
-  };
+  }, [isDemoMode]);
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    void fetchUsers();
+  }, [fetchUsers]);
 
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -44,6 +51,25 @@ const UserManagement = () => {
     e.preventDefault();
     setLoading(true);
     try {
+      if (isDemoMode) {
+        const existingUsers = loadDemoUsers();
+        if (existingUsers.some(existing => existing.email.toLowerCase() === formData.email.trim().toLowerCase())) {
+          throw new Error("A demo user with this email already exists");
+        }
+        const newUser: User = {
+          id: `demo-user-${Date.now()}`,
+          name: formData.name.trim(),
+          email: formData.email.trim(),
+          role: formData.role
+        };
+        const updatedUsers = [...existingUsers, newUser];
+        saveDemoUsers(updatedUsers);
+        setUsers(updatedUsers);
+        setFormData({ name: "", email: "", role: "user", password: "" });
+        toast.success("Demo user added");
+        return;
+      }
+
       const response = await fetch("/api/auth/register", {
         method: "POST",
         credentials: "include",
@@ -62,6 +88,7 @@ const UserManagement = () => {
       setFormData({ name: "", email: "", role: "user", password: "" });
     } catch (error) {
       console.error("Error adding user:", error);
+      toast.error(error instanceof Error ? error.message : "Unable to add user");
     } finally {
       setLoading(false);
     }
@@ -69,6 +96,14 @@ const UserManagement = () => {
 
   const handleUpdateRole = async (userId: string, newRole: UserRole) => {
     try {
+      if (isDemoMode) {
+        const updatedUsers = users.map(user => user.id === userId ? { ...user, role: newRole } : user);
+        saveDemoUsers(updatedUsers);
+        setUsers(updatedUsers);
+        toast.success("Demo user role updated");
+        return;
+      }
+
       const response = await fetch(`/api/users/${userId}/role`, {
         method: "PUT",
         credentials: "include",
@@ -81,11 +116,20 @@ const UserManagement = () => {
       );
     } catch (error) {
       console.error("Error updating role:", error);
+      toast.error(error instanceof Error ? error.message : "Unable to update user role");
     }
   };
 
   const handleDeleteUser = async (userId: string) => {
     try {
+      if (isDemoMode) {
+        const updatedUsers = users.filter(user => user.id !== userId);
+        saveDemoUsers(updatedUsers);
+        setUsers(updatedUsers);
+        toast.success("Demo user removed");
+        return;
+      }
+
       const response = await fetch(`/api/users/${userId}`, {
         method: "DELETE",
         credentials: "include"
@@ -94,6 +138,7 @@ const UserManagement = () => {
       setUsers(prev => prev.filter(user => user.id !== userId));
     } catch (error) {
       console.error("Error deleting user:", error);
+      toast.error(error instanceof Error ? error.message : "Unable to delete user");
     }
   };
 
@@ -130,7 +175,10 @@ const UserManagement = () => {
                   >
                     <div className="flex items-center gap-4">
                       <Avatar>
-                        <AvatarImage src={`https://ui-avatars.com/api/?name=${encodeURIComponent(userData.name)}&background=0D8ABC&color=fff`} alt={userData.name} />
+                        <AvatarImage
+                          src={isDemoMode ? undefined : `https://ui-avatars.com/api/?name=${encodeURIComponent(userData.name)}&background=0D8ABC&color=fff`}
+                          alt={userData.name}
+                        />
                         <AvatarFallback>{getInitials(userData.name)}</AvatarFallback>
                       </Avatar>
                       <div>
