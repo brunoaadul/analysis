@@ -1,8 +1,9 @@
 import { InventoryMovement, Product, ProductUnit, SalesItem, User } from "@/types";
 
-export const DEMO_SALES_COUNT = 1_200_000;
+export const DEMO_SALES_COUNT = 100;
 export const DEMO_STORAGE_KEY = "cerealsplace-demo-data-v1";
-const DAYS_OF_SALES = Math.ceil(DEMO_SALES_COUNT / 1000);
+const DAILY_SALES_COUNTS = [2, 5, 3, 7, 1, 6, 4, 8, 2, 5, 3, 6, 1, 7, 4, 9, 2, 5, 3, 7, 4, 6];
+const DAYS_OF_SALES = DAILY_SALES_COUNTS.length;
 const PAYMENT_MODES = ["Cash", "M-Pesa", "Card"];
 
 const demoProducts: Product[] = [
@@ -68,10 +69,19 @@ const formatDate = (date: Date) => {
   return `${year}-${month}-${day}`;
 };
 
+export const getSyntheticSaleDayIndex = (index: number) => {
+  let firstIndexOfDay = 0;
+  for (let dayIndex = 0; dayIndex < DAILY_SALES_COUNTS.length; dayIndex += 1) {
+    firstIndexOfDay += DAILY_SALES_COUNTS[dayIndex];
+    if (index < firstIndexOfDay) return dayIndex;
+  }
+  return DAYS_OF_SALES - 1;
+};
+
 const getDateForIndex = (index: number) => {
   const date = new Date();
   date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - DAYS_OF_SALES + Math.floor(index / 1000) + 1);
+  date.setDate(date.getDate() - DAYS_OF_SALES + getSyntheticSaleDayIndex(index) + 1);
   return formatDate(date);
 };
 
@@ -88,7 +98,7 @@ const getSaleParts = (index: number) => {
 
 export const getSyntheticSaleAggregateId = (index: number) => {
   const { productIndex, paymentIndex } = getSaleParts(index);
-  const dayIndex = Math.floor(index / 1000);
+  const dayIndex = getSyntheticSaleDayIndex(index);
   return `demo-aggregate-${dayIndex}-${productIndex}-${paymentIndex}`;
 };
 
@@ -120,11 +130,7 @@ export const matchesSyntheticSale = (index: number, search: string, date: string
     date.includes(normalized);
 };
 
-let syntheticAnalyticsCache: SalesItem[] | null = null;
-
 export const createSyntheticAnalytics = (deletedSaleIds: string[] = []): SalesItem[] => {
-  if (syntheticAnalyticsCache) return syntheticAnalyticsCache;
-
   const buckets = new Map<string, {
     date: string;
     productIndex: number;
@@ -135,39 +141,34 @@ export const createSyntheticAnalytics = (deletedSaleIds: string[] = []): SalesIt
     recordCount: number;
   }>();
 
-  const dailyTemplates = Array.from({ length: 12 }, () => new Map<string, {
-    productIndex: number;
-    paymentIndex: number;
-    quantity: number;
-    revenue: number;
-    profit: number;
-    recordCount: number;
-  }>());
-
-  dailyTemplates.forEach((template, templateIndex) => {
-    for (let orderOfDay = 0; orderOfDay < 1000; orderOfDay += 1) {
-      const { productIndex, paymentIndex, product, quantity } = getSaleParts(templateIndex * 1000 + orderOfDay);
-      const key = `${productIndex}-${paymentIndex}`;
-      let bucket = template.get(key);
-      if (!bucket) {
-        bucket = { productIndex, paymentIndex, quantity: 0, revenue: 0, profit: 0, recordCount: 0 };
-        template.set(key, bucket);
-      }
-      bucket.quantity += quantity;
-      bucket.revenue += product.sellingPrice * quantity;
-      bucket.profit += (product.sellingPrice - product.buyingPrice) * quantity;
-      bucket.recordCount += 1;
+  const deletedIds = new Set(deletedSaleIds);
+  for (let index = 0; index < DEMO_SALES_COUNT; index += 1) {
+    if (deletedIds.has(`demo-sale-${index}`)) continue;
+    const sale = createSyntheticSale(index);
+    const { productIndex, paymentIndex } = getSaleParts(index);
+    const dayIndex = getSyntheticSaleDayIndex(index);
+    const key = `${dayIndex}-${productIndex}-${paymentIndex}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        date: sale.date,
+        productIndex,
+        paymentIndex,
+        quantity: 0,
+        revenue: 0,
+        profit: 0,
+        recordCount: 0
+      };
+      buckets.set(key, bucket);
     }
-  });
 
-  for (let dateIndex = 0; dateIndex < DAYS_OF_SALES; dateIndex += 1) {
-    const date = getDateForIndex(dateIndex * 1000);
-    dailyTemplates[dateIndex % dailyTemplates.length].forEach((templateBucket, key) => {
-      buckets.set(`${dateIndex}-${key}`, { ...templateBucket, date });
-    });
+    bucket.quantity += Number(sale.quantity);
+    bucket.revenue += sale.revenue;
+    bucket.profit += sale.profit;
+    bucket.recordCount += 1;
   }
 
-  syntheticAnalyticsCache = Array.from(buckets.entries()).map(([key, bucket]) => {
+  const syntheticAnalytics = Array.from(buckets.entries()).map(([key, bucket]) => {
     const product = demoProducts[bucket.productIndex];
     return {
       id: `demo-aggregate-${key}`,
@@ -185,29 +186,7 @@ export const createSyntheticAnalytics = (deletedSaleIds: string[] = []): SalesIt
     };
   });
 
-  if (deletedSaleIds.length === 0) return syntheticAnalyticsCache;
-
-  const adjusted = new Map(
-    syntheticAnalyticsCache.map(item => [item.id, { ...item }])
-  );
-  deletedSaleIds.forEach(deletedId => {
-    const match = /^demo-sale-(\d+)$/.exec(deletedId);
-    if (!match) return;
-    const index = Number(match[1]);
-    if (!Number.isSafeInteger(index) || index < 0 || index >= DEMO_SALES_COUNT) return;
-    const sale = createSyntheticSale(index);
-    const aggregate = adjusted.get(getSyntheticSaleAggregateId(index));
-    if (!aggregate) return;
-    if ((aggregate.recordCount || 0) <= 1) {
-      adjusted.delete(aggregate.id);
-      return;
-    }
-    aggregate.recordCount = (aggregate.recordCount || 1) - 1;
-    aggregate.quantity = String(Math.max(0, Number(aggregate.quantity) - Number(sale.quantity)));
-    aggregate.revenue = Math.max(0, aggregate.revenue - sale.revenue);
-    aggregate.profit = Math.max(0, aggregate.profit - sale.profit);
-  });
-  return Array.from(adjusted.values());
+  return syntheticAnalytics;
 };
 
 const createInitialMovements = (products: Product[]) => {
@@ -271,7 +250,15 @@ export const readDemoState = (): DemoDataState => {
       !Array.isArray(saved.movements) || !Array.isArray(saved.deletedSaleIds)) {
     return fallback;
   }
-  return saved;
+  return {
+    ...saved,
+    deletedSaleIds: saved.deletedSaleIds.filter(id => {
+      const match = /^demo-sale-(\d+)$/.exec(id);
+      if (!match) return false;
+      const index = Number(match[1]);
+      return Number.isSafeInteger(index) && index >= 0 && index < DEMO_SALES_COUNT;
+    })
+  };
 };
 
 export const writeDemoState = (state: DemoDataState) => {

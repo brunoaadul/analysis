@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { format } from "date-fns";
+import { format, getISODay, getISOWeek, getISOWeekYear, isValid, parseISO, startOfISOWeek } from "date-fns";
 import { Calendar as CalendarIcon, CheckCircle2, FilterX } from "lucide-react";
 import { 
   BarChart, 
@@ -27,6 +27,7 @@ import {
 } from "recharts";
 
 const COLORS = ["#0088FE", "#00C49F", "#FFBB28", "#FF8042", "#8884D8", "#3D50B8"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 const SalesAnalysis = () => {
   const { filteredSalesData } = useData();
@@ -84,6 +85,60 @@ const SalesAnalysis = () => {
       }))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   };
+
+  const prepareWeekdayData = () => {
+    const weekdayTotals = WEEKDAYS.map(date => ({ date, revenue: 0, profit: 0 }));
+    const datesByWeekday = WEEKDAYS.map(() => new Set<string>());
+
+    salesData.forEach(item => {
+      const date = parseISO(item.date);
+      if (!isValid(date)) return;
+
+      const weekdayIndex = getISODay(date) - 1;
+      weekdayTotals[weekdayIndex].revenue += Number(item.revenue) || 0;
+      weekdayTotals[weekdayIndex].profit += Number(item.profit) || 0;
+      datesByWeekday[weekdayIndex].add(format(date, "yyyy-MM-dd"));
+    });
+
+    return weekdayTotals.map((weekday, index) => {
+      const dayCount = datesByWeekday[index].size;
+      return {
+        ...weekday,
+        days: dayCount,
+        revenue: dayCount ? weekday.revenue / dayCount : 0,
+        profit: dayCount ? weekday.profit / dayCount : 0
+      };
+    });
+  };
+
+  const prepareWeeklyData = () => {
+    const weekMap = new Map<string, { date: string; sortDate: string; revenue: number; profit: number }>();
+
+    salesData.forEach(item => {
+      const date = parseISO(item.date);
+      if (!isValid(date)) return;
+
+      const weekStart = startOfISOWeek(date);
+      const sortDate = format(weekStart, "yyyy-MM-dd");
+      let week = weekMap.get(sortDate);
+      if (!week) {
+        week = {
+          date: `Week ${getISOWeek(date)}, ${getISOWeekYear(date)}`,
+          sortDate,
+          revenue: 0,
+          profit: 0
+        };
+        weekMap.set(sortDate, week);
+      }
+
+      week.revenue += Number(item.revenue) || 0;
+      week.profit += Number(item.profit) || 0;
+    });
+
+    return Array.from(weekMap.values())
+      .sort((a, b) => a.sortDate.localeCompare(b.sortDate))
+      .map(({ sortDate: _sortDate, ...week }) => week);
+  };
   
   const prepareItemData = () => {
     const itemMap = new Map<string, { revenue: number; profit: number; quantity: number }>();
@@ -131,9 +186,40 @@ const SalesAnalysis = () => {
   };
   
   const dailyData = prepareDailyData();
+  const weekdayData = prepareWeekdayData();
+  const weeklyData = prepareWeeklyData();
   const itemData = prepareItemData();
   const paymentData = preparePaymentData();
   const transactionCount = salesData.reduce((total, item) => total + (item.recordCount || 1), 0);
+  const timelineData = chartType === "weekday"
+    ? weekdayData
+    : chartType === "weekly"
+      ? weeklyData
+      : dailyData;
+  const hasTimelineData = chartType === "weekday"
+    ? weekdayData.some(weekday => weekday.days > 0)
+    : timelineData.length > 0;
+  const timelineTitle = chartType === "weekday"
+    ? "Average Revenue by Weekday"
+    : chartType === "weekly"
+      ? "Weekly Revenue"
+      : chartType === "profit"
+        ? "Profit Over Time"
+        : chartType === "comparison"
+          ? "Revenue vs Profit"
+          : "Revenue Over Time";
+  const timelineDescription = chartType === "weekday"
+    ? "Average revenue and profit per calendar day, grouped Monday to Sunday"
+    : chartType === "weekly"
+      ? "Revenue and profit grouped by ISO week (Monday to Sunday)"
+      : chartType === "profit"
+        ? "Profit over time"
+        : chartType === "comparison"
+          ? "Revenue vs profit comparison"
+          : "Daily revenue from sales";
+  const formatTimelineLabel = (value: string) => chartType === "daily"
+    ? format(parseISO(value), "MMM d, yyyy")
+    : value;
   
   return (
     <div className="space-y-6">
@@ -199,21 +285,23 @@ const SalesAnalysis = () => {
       )}
       
       <Tabs defaultValue="timeline" className="space-y-4">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <TabsList>
             <TabsTrigger value="timeline">Timeline Analysis</TabsTrigger>
             <TabsTrigger value="products">Product Analysis</TabsTrigger>
             <TabsTrigger value="payment">Payment Methods</TabsTrigger>
           </TabsList>
           
-          <div className="hidden sm:block">
+          <div className="w-full sm:w-auto">
             <Select value={chartType} onValueChange={setChartType}>
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger className="w-full sm:w-[180px]">
                 <SelectValue placeholder="Chart Type" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="daily">Daily Revenue</SelectItem>
-                <SelectItem value="profit">Profit Margin</SelectItem>
+                <SelectItem value="weekday">Day of Week</SelectItem>
+                <SelectItem value="weekly">Weekly Revenue</SelectItem>
+                <SelectItem value="profit">Profit Over Time</SelectItem>
                 <SelectItem value="comparison">Revenue vs Profit</SelectItem>
               </SelectContent>
             </Select>
@@ -223,20 +311,16 @@ const SalesAnalysis = () => {
         <TabsContent value="timeline" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle>Revenue Over Time</CardTitle>
-              <CardDescription>
-                {chartType === "daily" && "Daily revenue from sales"}
-                {chartType === "profit" && "Profit margin over time"}
-                {chartType === "comparison" && "Revenue vs profit comparison"}
-              </CardDescription>
+              <CardTitle>{timelineTitle}</CardTitle>
+              <CardDescription>{timelineDescription}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="h-[400px]">
-                {dailyData.length > 0 ? (
+                {hasTimelineData ? (
                   <ResponsiveContainer width="100%" height="100%">
                     {chartType === "comparison" ? (
                       <BarChart
-                        data={dailyData}
+                        data={timelineData}
                         margin={{ top: 20, right: 30, left: 20, bottom: 70 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
@@ -245,12 +329,12 @@ const SalesAnalysis = () => {
                           angle={-45} 
                           textAnchor="end" 
                           height={70}
-                          tickFormatter={(value) => new Date(value).toLocaleDateString()}
+                          tickFormatter={formatTimelineLabel}
                         />
                         <YAxis />
                         <Tooltip 
                           formatter={(value: number) => [`Ksh ${value.toFixed(2)}`, ""]}
-                          labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                          labelFormatter={formatTimelineLabel}
                         />
                         <Legend />
                         <Bar dataKey="revenue" name="Revenue" fill="#0c99ff" />
@@ -258,7 +342,7 @@ const SalesAnalysis = () => {
                       </BarChart>
                     ) : (
                       <LineChart
-                        data={dailyData}
+                        data={timelineData}
                         margin={{ top: 20, right: 30, left: 20, bottom: 70 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
@@ -267,28 +351,28 @@ const SalesAnalysis = () => {
                           angle={-45} 
                           textAnchor="end" 
                           height={70}
-                          tickFormatter={(value) => new Date(value).toLocaleDateString()}
+                          tickFormatter={formatTimelineLabel}
                         />
                         <YAxis />
                         <Tooltip 
                           formatter={(value: number) => [`Ksh ${value.toFixed(2)}`, ""]}
-                          labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                          labelFormatter={formatTimelineLabel}
                         />
                         <Legend />
-                        {chartType === "daily" && (
+                        {["daily", "weekday", "weekly"].includes(chartType) && (
                           <Line 
                             type="monotone" 
                             dataKey="revenue" 
-                            name="Revenue" 
+                            name={chartType === "weekday" ? "Average revenue" : "Revenue"}
                             stroke="#0c99ff" 
                             activeDot={{ r: 8 }} 
                           />
                         )}
-                        {chartType === "profit" && (
+                        {["profit", "weekday", "weekly"].includes(chartType) && (
                           <Line 
                             type="monotone" 
                             dataKey="profit" 
-                            name="Profit" 
+                            name={chartType === "weekday" ? "Average profit" : "Profit"}
                             stroke="#17b884" 
                             activeDot={{ r: 8 }} 
                           />
@@ -351,11 +435,12 @@ const SalesAnalysis = () => {
           <div className="grid md:grid-cols-2 gap-4">
             <Card>
               <CardHeader>
-                <CardTitle>Top Products by Revenue</CardTitle>
+                <CardTitle>Product Revenue Ranking (Best to Worst)</CardTitle>
+                <CardDescription>Ranked by total revenue for the selected date range</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="space-y-4">
-                  {itemData.slice(0, 5).map((item, index) => (
+                  <div className="space-y-4 max-h-[28rem] overflow-y-auto pr-2">
+                    {itemData.map((item, index) => (
                     <div key={index} className="flex items-center">
                       <span className="font-medium text-muted-foreground w-8">{index + 1}.</span>
                       <div className="flex-1">

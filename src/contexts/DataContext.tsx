@@ -9,6 +9,7 @@ import {
   createSyntheticSale,
   DEMO_SALES_COUNT,
   DemoDataState,
+  getSyntheticSaleDayIndex,
   matchesDemoSale,
   matchesSyntheticSale,
   readDemoState,
@@ -782,7 +783,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
     const searchTerm = search.trim();
     for (let index = DEMO_SALES_COUNT - 1; index >= 0; index -= 1) {
       if (deleted.has(`demo-sale-${index}`)) continue;
-      const dayIndex = Math.floor(index / 1000);
+      const dayIndex = getSyntheticSaleDayIndex(index);
       if (dayIndex !== activeDayIndex) {
         activeDayIndex = dayIndex;
         activeDate = createSyntheticSale(index).date;
@@ -826,7 +827,7 @@ export const DataProvider = ({ children }: { children: ReactNode }) => {
         let activeDayIndex = -1;
         let activeDate = "";
         for (let index = 0; index < DEMO_SALES_COUNT; index += 1) {
-          const dayIndex = Math.floor(index / 1000);
+          const dayIndex = getSyntheticSaleDayIndex(index);
           if (dayIndex !== activeDayIndex) {
             activeDayIndex = dayIndex;
             activeDate = createSyntheticSale(index).date;

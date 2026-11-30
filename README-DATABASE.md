@@ -55,8 +55,13 @@ Or run them separately:
 
 Start only the frontend with `npm run dev`, then open `http://localhost:8080/demo`.
 The demo signs in automatically and uses generated sales data without calling the API
-or connecting to MySQL. It represents 1.2 million synthetic sales on demand; the sales
-list is paginated, while dashboards and reports use aggregated data.
+or connecting to MySQL. It represents 100 synthetic sales across 22 days with
+varying daily volume; the sales list is paginated, while dashboards and reports
+use aggregated data.
+
+Sales Analysis includes average revenue by weekday, ISO-week totals, and a complete
+product revenue ranking from best to worst; these views also use the same live sales
+data in the database-backed application.
 
 Point-of-sale checkouts, products, restocks, stock history, manual sales, imported
 workbooks, demo users, and settings are stored in that browser's local storage. They

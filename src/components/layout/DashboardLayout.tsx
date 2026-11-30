@@ -171,7 +171,7 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
               <p>
                 <span className="font-semibold text-primary">Browser demo</span>
                 <span className="ml-2 text-muted-foreground">
-                  1.2M generated sales · changes stay in this browser · no database connection
+                  100 generated sales · changes stay in this browser · no database connection
                 </span>
               </p>
               <Button variant="outline" size="sm" onClick={handleResetDemo} className="shrink-0">
